@@ -1,0 +1,14 @@
+{
+ "name": "Nuestra Historia",
+ "short_name": "Nosotros",
+ "start_url": "./index.html",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "portrait",
+ "background_color": "#14080f",
+ "theme_color": "#14080f",
+ "icons": [
+  {"src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+  {"src": "icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any"}
+ ]
+}
