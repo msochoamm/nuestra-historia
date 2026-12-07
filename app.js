@@ -11,20 +11,24 @@ const LS = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } 
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { console.warn('Storage lleno:', e); } };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const esc = s => String(s ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
-const fmtDate = d => {
+
+const fmtDate = (d, t = '') => {
   if (!d) return '';
   try {
     const dt = d.length === 10 ? new Date(d + 'T12:00:00') : new Date(d);
     if (isNaN(dt)) return esc(d);
-    return dt.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
+    const base = dt.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
+    return t ? `${base} · ${esc(t)}` : base;
   } catch { return esc(d); }
 };
+
 const fmtTime = d => {
   if (!d) return '';
   try {
     return new Date(d).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   } catch { return ''; }
 };
+
 const hashPin = async s => {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(s).trim()));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -50,7 +54,192 @@ window.closeM = () => {
   if (m) m.innerHTML = '';
 };
 
-// ---------- Inyección de fuentes, Leaflet Maps, librerías y estilos Mimo Gift ----------
+// ---------- Extractor EXIF nativo + exifr (Fecha, Hora y GPS antes de comprimir) ----------
+function parseExifBinaryFallback(buffer) {
+  const view = new DataView(buffer);
+  if (view.byteLength < 12 || view.getUint16(0, false) !== 0xFFD8) return null;
+
+  let offset = 2;
+  while (offset + 4 < view.byteLength) {
+    const marker = view.getUint16(offset, false);
+    offset += 2;
+    if (marker === 0xFFE1) {
+      if (view.getUint32(offset + 2, false) !== 0x45786966) return null; // "Exif"
+      const tiffStart = offset + 8;
+      const little = view.getUint16(tiffStart, false) === 0x4949;
+      const ifd0Offset = view.getUint32(tiffStart + 4, little);
+
+      const readAscii = (valOffset, count) => {
+        let out = '';
+        for (let i = 0; i < count - 1 && tiffStart + valOffset + i < view.byteLength; i++) {
+          const ch = view.getUint8(tiffStart + valOffset + i);
+          if (ch === 0) break;
+          out += String.fromCharCode(ch);
+        }
+        return out.trim();
+      };
+
+      const readRational = (valOffset) => {
+        if (tiffStart + valOffset + 8 > view.byteLength) return 0;
+        const num = view.getUint32(tiffStart + valOffset, little);
+        const den = view.getUint32(tiffStart + valOffset + 4, little);
+        return den ? num / den : 0;
+      };
+
+      let exifIfdPtr = null;
+      let gpsIfdPtr = null;
+      let dateTimeStr = '';
+
+      const scanIfd = (ptr, onTag) => {
+        const dirStart = tiffStart + ptr;
+        if (dirStart + 2 > view.byteLength) return;
+        const count = view.getUint16(dirStart, little);
+        for (let i = 0; i < count; i++) {
+          const entry = dirStart + 2 + i * 12;
+          if (entry + 12 > view.byteLength) break;
+          const tag = view.getUint16(entry, little);
+          const type = view.getUint16(entry + 2, little);
+          const numVals = view.getUint32(entry + 4, little);
+          const valOffset = view.getUint32(entry + 8, little);
+          onTag(tag, type, numVals, valOffset, entry + 8);
+        }
+      };
+
+      scanIfd(ifd0Offset, (tag, type, numVals, valOffset) => {
+        if (tag === 0x8769) exifIfdPtr = valOffset;
+        if (tag === 0x8825) gpsIfdPtr = valOffset;
+        if (tag === 0x0132 && type === 2 && !dateTimeStr) dateTimeStr = readAscii(valOffset, numVals);
+      });
+
+      if (exifIfdPtr) {
+        scanIfd(exifIfdPtr, (tag, type, numVals, valOffset) => {
+          if ((tag === 0x9003 || tag === 0x9004) && type === 2) {
+            const s = readAscii(valOffset, numVals);
+            if (s) dateTimeStr = s;
+          }
+        });
+      }
+
+      let lat = null, lng = null, latRef = 'N', lngRef = 'E';
+      if (gpsIfdPtr) {
+        scanIfd(gpsIfdPtr, (tag, type, numVals, valOffset, inlinePtr) => {
+          if (tag === 0x0001) latRef = String.fromCharCode(view.getUint8(inlinePtr));
+          if (tag === 0x0003) lngRef = String.fromCharCode(view.getUint8(inlinePtr));
+          if (tag === 0x0002 && numVals === 3) {
+            const d = readRational(valOffset);
+            const m = readRational(valOffset + 8);
+            const s = readRational(valOffset + 16);
+            lat = d + m / 60 + s / 3600;
+          }
+          if (tag === 0x0004 && numVals === 3) {
+            const d = readRational(valOffset);
+            const m = readRational(valOffset + 8);
+            const s = readRational(valOffset + 16);
+            lng = d + m / 60 + s / 3600;
+          }
+        });
+      }
+
+      if (lat !== null && latRef === 'S') lat = -lat;
+      if (lng !== null && lngRef === 'W') lng = -lng;
+
+      let date = '', time = '';
+      if (dateTimeStr && /^\d{4}:\d{2}:\d{2}/.test(dateTimeStr)) {
+        const [dPart, tPart] = dateTimeStr.split(' ');
+        date = dPart.replace(/:/g, '-');
+        if (tPart) time = tPart.slice(0, 5);
+      }
+
+      return {
+        date,
+        time,
+        lat: (lat !== null && !isNaN(lat)) ? Number(lat.toFixed(6)) : null,
+        lng: (lng !== null && !isNaN(lng)) ? Number(lng.toFixed(6)) : null
+      };
+    } else if ((marker & 0xFF00) !== 0xFF00) {
+      break;
+    } else {
+      if (offset + 2 > view.byteLength) break;
+      offset += view.getUint16(offset, false);
+    }
+  }
+  return null;
+}
+
+async function extractPhotoMetadata(file) {
+  const empty = { date: '', time: '', lat: null, lng: null };
+  if (!file) return empty;
+
+  try {
+    if (window.exifr && typeof window.exifr.parse === 'function') {
+      const exif = await window.exifr.parse(file, { gps: true, tiff: true, exif: true });
+      if (exif) {
+        let date = '', time = '';
+        const rawDt = exif.DateTimeOriginal || exif.CreateDate || exif.ModifyDate;
+        if (rawDt instanceof Date && !isNaN(rawDt)) {
+          const pad = n => String(n).padStart(2, '0');
+          date = `${rawDt.getFullYear()}-${pad(rawDt.getMonth() + 1)}-${pad(rawDt.getDate())}`;
+          time = `${pad(rawDt.getHours())}:${pad(rawDt.getMinutes())}`;
+        } else if (typeof rawDt === 'string' && /^\d{4}:\d{2}:\d{2}/.test(rawDt)) {
+          const [dp, tp] = rawDt.split(' ');
+          date = dp.replace(/:/g, '-');
+          if (tp) time = tp.slice(0, 5);
+        }
+        const lat = (typeof exif.latitude === 'number' && !isNaN(exif.latitude)) ? Number(exif.latitude.toFixed(6)) : null;
+        const lng = (typeof exif.longitude === 'number' && !isNaN(exif.longitude)) ? Number(exif.longitude.toFixed(6)) : null;
+        if (date || time || lat !== null) return { date, time, lat, lng };
+      }
+    }
+  } catch (e) {
+    console.warn('exifr fallback:', e);
+  }
+
+  try {
+    const buf = await file.slice(0, 262144).arrayBuffer();
+    const parsed = parseExifBinaryFallback(buf);
+    if (parsed) return parsed;
+  } catch (e) {
+    console.warn('Binary EXIF fallback:', e);
+  }
+
+  // Último respaldo: fecha de modificación del archivo
+  if (file.lastModified) {
+    const dt = new Date(file.lastModified);
+    if (!isNaN(dt)) {
+      const pad = n => String(n).padStart(2, '0');
+      return {
+        date: `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`,
+        time: `${pad(dt.getHours())}:${pad(dt.getMinutes())}`,
+        lat: null,
+        lng: null
+      };
+    }
+  }
+  return empty;
+}
+
+// ---------- Capa de mapa gratuita sin API Key (OpenStreetMap + respaldo Esri) ----------
+function attachFreeTileLayer(mapInstance) {
+  if (!mapInstance || !window.L) return;
+  let switchedToFallback = false;
+  const osmLayer = window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap'
+  });
+  osmLayer.on('tileerror', () => {
+    if (!switchedToFallback) {
+      switchedToFallback = true;
+      mapInstance.removeLayer(osmLayer);
+      window.L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 19,
+        attribution: '&copy; Esri & OpenStreetMap'
+      }).addTo(mapInstance);
+    }
+  });
+  osmLayer.addTo(mapInstance);
+}
+
+// ---------- Inyección de fuentes, Leaflet, exifr, librerías y estilos ----------
 function injectAssets() {
   if (!$('#mimo-fonts')) {
     const l = document.createElement('link');
@@ -75,6 +264,12 @@ function injectAssets() {
       if (!C?.is_configured && step === 3) initWizardMap();
     };
     document.head.appendChild(ls);
+  }
+  if (!window.exifr && !$('#exifr-js')) {
+    const ex = document.createElement('script');
+    ex.id = 'exifr-js';
+    ex.src = 'https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js';
+    document.head.appendChild(ex);
   }
   if (!window.confetti && !$('#mimo-confetti-js')) {
     const s = document.createElement('script');
@@ -118,6 +313,7 @@ function injectAssets() {
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html { scroll-behavior: smooth; }
     html, body {
       margin: 0; padding: 0; min-height: 100vh;
       font-family: var(--sans);
@@ -126,7 +322,6 @@ function injectAssets() {
       overflow-x: hidden;
     }
 
-    /* Partículas bokeh flotantes */
     .bokeh-layer {
       position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden;
     }
@@ -145,7 +340,6 @@ function injectAssets() {
     #root { position: relative; z-index: 1; }
     .wrap { max-width: 560px; margin: 0 auto; padding: 18px 16px 115px; }
 
-    /* Tipografía editorial */
     .serif { font-family: var(--serif); }
     .italic { font-style: italic; }
     .micro {
@@ -153,7 +347,6 @@ function injectAssets() {
       color: var(--gold); font-weight: 600;
     }
 
-    /* Tarjetas Mimo Glass */
     .mimo-card {
       background: var(--glass);
       backdrop-filter: blur(18px);
@@ -166,7 +359,6 @@ function injectAssets() {
       transition: transform 0.35s ease, box-shadow 0.35s ease, border-color 0.35s ease;
     }
 
-    /* Código de color Catalina (Azul) vs Sebastian (Rosa) */
     .by-catalina {
       background: var(--cat-bg) !important;
       border-color: var(--cat-border) !important;
@@ -189,7 +381,13 @@ function injectAssets() {
       background: rgba(244, 114, 182, 0.18); color: #fbcfe8; border: 1px solid rgba(244, 114, 182, 0.45);
     }
 
-    /* Scroll Reveal */
+    .gps-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+      background: rgba(229, 181, 103, 0.16); color: var(--gold);
+      border: 1px solid rgba(229, 181, 103, 0.42); cursor: pointer;
+    }
+
     .reveal {
       opacity: 0;
       transform: translateY(30px) scale(0.97);
@@ -200,7 +398,6 @@ function injectAssets() {
       transform: translateY(0) scale(1);
     }
 
-    /* Botones */
     .btn-ivory {
       background: var(--ivory); color: var(--wine-mid); border: none;
       padding: 13px 22px; border-radius: 999px; font-family: var(--sans);
@@ -229,7 +426,6 @@ function injectAssets() {
       box-shadow: 0 8px 22px rgba(212, 155, 75, 0.32);
     }
 
-    /* Inputs y formularios */
     .inp, .txt {
       width: 100%; background: rgba(24, 4, 7, 0.58);
       border: 1px solid rgba(253, 246, 238, 0.22);
@@ -241,7 +437,6 @@ function injectAssets() {
     .txt { min-height: 88px; resize: vertical; }
     label.lbl { display: block; font-size: 12px; color: var(--ivory-soft); margin-bottom: 5px; font-weight: 600; }
 
-    /* Barra superior y perfil */
     .top-bar {
       position: sticky; top: 10px; z-index: 30;
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -258,7 +453,6 @@ function injectAssets() {
     .user-pill.catalina { background: rgba(56, 189, 248, 0.2); color: #bae6fd; border-color: rgba(56, 189, 248, 0.5); }
     .user-pill.sebastian { background: rgba(244, 114, 182, 0.2); color: #fbcfe8; border-color: rgba(244, 114, 182, 0.5); }
 
-    /* Reproductor Disco Dorado Mimo */
     .vinyl-bar {
       display: flex; align-items: center; gap: 12px;
       background: rgba(34, 6, 10, 0.55); border: 1px solid rgba(229, 181, 103, 0.28);
@@ -279,7 +473,6 @@ function injectAssets() {
     }
     .vinyl-progress-fill { height: 100%; background: var(--gold); width: 0%; transition: width 0.25s linear; }
 
-    /* Sobre con esquinas tipo visor y sello de lacre */
     .envelope-box {
       position: relative; text-align: center; padding: 34px 20px;
       background: linear-gradient(160deg, rgba(82, 16, 22, 0.72), rgba(44, 8, 12, 0.85));
@@ -313,7 +506,6 @@ function injectAssets() {
       to { opacity: 1; transform: translateY(0) scaleY(1); }
     }
 
-    /* Galería Polaroid Editorial */
     .photo-grid { display: grid; grid-template-columns: 1fr; gap: 18px; }
     .polaroid-card {
       border-radius: 20px; overflow: hidden; border: 1px solid var(--ivory-faint);
@@ -324,7 +516,6 @@ function injectAssets() {
     }
     .polaroid-meta { padding: 14px 16px; }
 
-    /* Mapa Interactivo Mimo Gift */
     .love-map-box {
       width: 100%; height: 290px; border-radius: 18px; overflow: hidden;
       border: 1.5px solid rgba(229, 181, 103, 0.42);
@@ -336,6 +527,9 @@ function injectAssets() {
       border: 1.5px solid rgba(229, 181, 103, 0.45);
       margin-bottom: 10px; z-index: 2; position: relative;
       background: #1a0608;
+    }
+    .leaflet-tile-pane {
+      filter: saturate(0.92) contrast(1.03);
     }
     .pin-marker {
       width: 34px; height: 34px; border-radius: 50% 50% 50% 0;
@@ -365,7 +559,6 @@ function injectAssets() {
       animation: unfoldLetter 0.35s ease;
     }
 
-    /* Cupones / Vales */
     .vale-ticket {
       position: relative; border-radius: 18px; padding: 18px 18px;
       border: 1.5px dashed rgba(253, 246, 238, 0.32);
@@ -378,7 +571,6 @@ function injectAssets() {
       transform: rotate(-4deg);
     }
 
-    /* Botón evasivo */
     .question-arena {
       position: relative; min-height: 150px;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -389,7 +581,6 @@ function injectAssets() {
       position: relative; z-index: 5;
     }
 
-    /* Pantalla bloqueo y selector */
     .lock-screen {
       min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px;
     }
@@ -428,7 +619,6 @@ function injectAssets() {
       border-color: rgba(244, 114, 182, 0.55);
     }
 
-    /* Botón flotante Te Extraño */
     .fab-miss {
       position: fixed; bottom: 18px; right: 18px; z-index: 40;
       background: linear-gradient(135deg, #fdf6ee, #f7dfbe);
@@ -439,7 +629,6 @@ function injectAssets() {
       animation: pulseHalo 2.8s infinite;
     }
 
-    /* Modal y Toast */
     .modal-backdrop {
       position: fixed; inset: 0; z-index: 80;
       background: rgba(14, 2, 4, 0.84); backdrop-filter: blur(10px);
@@ -459,6 +648,498 @@ function injectAssets() {
     }
     .mimo-toast.err { background: #fecdd3; color: #881337; }
     .mimo-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+
+    /* ---------- Estilos Cute & Carrusel Interactivo de Fotos ---------- */
+    .view-toggle-group {
+      display: inline-flex;
+      background: rgba(24, 4, 7, 0.55);
+      border: 1px solid rgba(229, 181, 103, 0.32);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .view-toggle-btn {
+      border: none;
+      background: transparent;
+      color: var(--ivory-soft);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .view-toggle-btn.active {
+      background: var(--ivory);
+      color: var(--wine-mid);
+      box-shadow: 0 3px 10px rgba(0,0,0,0.25);
+    }
+
+    /* Carrusel horizontal con scroll-snap táctil fluido */
+    .photo-carousel-wrap {
+      position: relative;
+      margin: 0 -6px;
+    }
+    .photo-carousel {
+      display: flex;
+      gap: 14px;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-behavior: smooth;
+      -webkit-overflow-scrolling: touch;
+      padding: 14px 18px 18px;
+      scrollbar-width: none;
+    }
+    .photo-carousel::-webkit-scrollbar { display: none; }
+
+    .photo-carousel .polaroid-card {
+      flex: 0 0 86%;
+      scroll-snap-align: center;
+      scroll-snap-stop: always;
+      transform: scale(0.95) rotate(var(--tilt, 0deg));
+      opacity: 0.88;
+      transition: transform 0.42s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.35s ease, box-shadow 0.35s ease;
+    }
+    .photo-carousel .polaroid-card.is-active {
+      transform: scale(1) rotate(0deg);
+      opacity: 1;
+      box-shadow: 0 18px 38px rgba(0, 0, 0, 0.48);
+    }
+
+    /* Marco Polaroid Cute con Washi-Tape y Sticker */
+    .polaroid-card {
+      position: relative;
+      border-radius: 22px;
+      overflow: visible;
+      border: 1.5px solid rgba(253, 246, 238, 0.24);
+      background: rgba(34, 6, 10, 0.66);
+      padding: 10px 10px 4px;
+      transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.35s ease;
+    }
+    .polaroid-washi {
+      position: absolute;
+      top: -9px;
+      left: 50%;
+      transform: translateX(-50%) rotate(-2deg);
+      width: 78px;
+      height: 18px;
+      border-radius: 4px;
+      background: linear-gradient(90deg, rgba(229,181,103,0.52), rgba(253,246,238,0.45), rgba(229,181,103,0.52));
+      border-left: 1px dashed rgba(255,255,255,0.4);
+      border-right: 1px dashed rgba(255,255,255,0.4);
+      box-shadow: 0 3px 8px rgba(0,0,0,0.22);
+      z-index: 4;
+      pointer-events: none;
+    }
+    .polaroid-sticker {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: rgba(38, 8, 12, 0.72);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(253, 246, 238, 0.32);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      z-index: 4;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+      pointer-events: none;
+    }
+    .polaroid-img-wrap {
+      position: relative;
+      border-radius: 15px;
+      overflow: hidden;
+      background: #1a0407;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .polaroid-card img {
+      width: 100%;
+      height: 300px;
+      max-height: 340px;
+      object-fit: cover;
+      display: block;
+      cursor: zoom-in;
+      transition: transform 0.45s ease;
+    }
+    .photo-grid .polaroid-card img {
+      height: auto;
+      max-height: 380px;
+    }
+
+    /* Corazón gigante al dar doble toque */
+    .double-tap-heart {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%) scale(0);
+      font-size: 74px;
+      pointer-events: none;
+      z-index: 6;
+      filter: drop-shadow(0 8px 20px rgba(0,0,0,0.45));
+      animation: heartPopBurst 0.85s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    }
+    @keyframes heartPopBurst {
+      0% { transform: translate(-50%, -50%) scale(0.15) rotate(-12deg); opacity: 0; }
+      35% { transform: translate(-50%, -50%) scale(1.18) rotate(6deg); opacity: 1; }
+      70% { transform: translate(-50%, -50%) scale(0.96) rotate(-3deg); opacity: 1; }
+      100% { transform: translate(-50%, -72%) scale(1.12) rotate(0deg); opacity: 0; }
+    }
+
+    /* Barra de reacciones cute en cada foto */
+    .reaction-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    .react-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(253, 246, 238, 0.08);
+      border: 1px solid rgba(253, 246, 238, 0.18);
+      color: var(--ivory);
+      cursor: pointer;
+      transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s ease, border-color 0.2s ease;
+    }
+    .react-chip:active { transform: scale(1.25); }
+    .react-chip.has-count {
+      background: rgba(229, 181, 103, 0.2);
+      border-color: rgba(229, 181, 103, 0.52);
+      color: var(--gold);
+    }
+
+    /* Controles inferiores del carrusel */
+    .carousel-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 6px 0;
+    }
+    .carousel-arrow {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid rgba(253, 246, 238, 0.26);
+      background: rgba(253, 246, 238, 0.1);
+      color: var(--ivory);
+      font-size: 18px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+    .carousel-arrow:active { transform: scale(0.9); background: rgba(253, 246, 238, 0.22); }
+    .carousel-dots {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      flex: 1;
+    }
+    .carousel-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(253, 246, 238, 0.26);
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .carousel-dot.active {
+      width: 22px;
+      background: var(--gold);
+    }
+
+    /* Lightbox interactivo con swipe táctil y barra de historias */
+    .lb-stage {
+      position: relative;
+      touch-action: pan-y;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .lb-story-bars {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 10px;
+    }
+    .lb-story-seg {
+      flex: 1;
+      height: 3px;
+      border-radius: 99px;
+      background: rgba(253, 246, 238, 0.22);
+      cursor: pointer;
+      transition: background 0.25s ease;
+    }
+    .lb-story-seg.done { background: rgba(229, 181, 103, 0.65); }
+    .lb-story-seg.active { background: var(--gold); }
+    .lb-nav-btn {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 1px solid rgba(253, 246, 238, 0.3);
+      background: rgba(26, 4, 7, 0.68);
+      backdrop-filter: blur(8px);
+      color: var(--ivory);
+      font-size: 20px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 5;
+    }
+    .lb-nav-btn.prev { left: 8px; }
+    .lb-nav-btn.next { right: 8px; }
+
+    /* Papel de carta rayado cute */
+    .letter-paper {
+      background:
+        repeating-linear-gradient(
+          to bottom,
+          #fffdf9 0px,
+          #fffdf9 27px,
+          rgba(201, 146, 62, 0.16) 28px
+        ) !important;
+      position: relative;
+    }
+    .letter-stamp {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #9b292c;
+      border: 1.5px dashed rgba(155, 41, 44, 0.45);
+      padding: 3px 9px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+      transform: rotate(-2deg);
+    }
+
+    /* Widget Cute de Estado de Ánimo */
+    .mood-pills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .mood-chip {
+      border: 1px solid rgba(253, 246, 238, 0.22);
+      background: rgba(253, 246, 238, 0.08);
+      color: var(--ivory);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s ease, border-color 0.2s ease;
+    }
+    .mood-chip:active { transform: scale(1.12); }
+    .mood-chip.selected {
+      background: rgba(229, 181, 103, 0.24);
+      border-color: var(--gold);
+      color: var(--gold);
+      font-weight: 700;
+    }
+
+    /* Partículas flotantes al tocar */
+    .sparkle-particle {
+      position: fixed;
+      pointer-events: none;
+      z-index: 999;
+      font-size: 16px;
+      animation: sparkleFloat 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes sparkleFloat {
+      0% { transform: translate(-50%, -50%) scale(0.4); opacity: 1; }
+      100% { transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% - 46px)) scale(1.15); opacity: 0; }
+    }
+
+
+    /* ---------- Mejoras de Interacción en Vivo: Campanita, Bandeja de Latidos y Post-its ---------- */
+    .beat-badge-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: #fb7185;
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 800;
+      box-shadow: 0 2px 8px rgba(251, 113, 133, 0.55);
+      animation: pulseHalo 2s infinite;
+    }
+    .beat-history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 270px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .beat-bubble {
+      padding: 10px 13px;
+      border-radius: 16px;
+      font-size: 13px;
+      line-height: 1.45;
+      border: 1px solid rgba(253, 246, 238, 0.16);
+    }
+    .beat-bubble.mine {
+      background: rgba(253, 246, 238, 0.08);
+      margin-left: 18px;
+      text-align: right;
+    }
+    .beat-bubble.theirs {
+      margin-right: 18px;
+      text-align: left;
+    }
+    .nota-sticky {
+      position: relative;
+      border-radius: 20px;
+      padding: 16px 16px 14px;
+      margin-bottom: 12px;
+      border: 1px solid var(--ivory-faint);
+      transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .nota-sticky:hover {
+      transform: translateY(-2px);
+    }
+    .nota-pin {
+      position: absolute;
+      top: -8px;
+      left: 18px;
+      font-size: 16px;
+      filter: drop-shadow(0 3px 5px rgba(0,0,0,0.4));
+    }
+    .mood-status-card {
+      background: rgba(24, 4, 7, 0.45);
+      border: 1px solid rgba(229, 181, 103, 0.25);
+      border-radius: 16px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+    }
+
+    /* ---------- Estilos de Impresión / Álbum Físico ---------- */
+    .print-only-header { display: none; }
+    @media print {
+      @page { margin: 14mm; size: auto; }
+      html, body {
+        background: #fdf6ee !important;
+        color: #3b0d11 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      .bokeh-layer, .top-bar, .fab-miss, #modal, .no-print,
+      .btn-ivory, .btn-ghost, .btn-gold, .vinyl-bar, .wax-seal,
+      #main-love-map, #selected-place-card, .question-arena {
+        display: none !important;
+      }
+      .print-hide { display: none !important; }
+      .print-only-header {
+        display: block !important;
+        text-align: center;
+        border-bottom: 1.5px solid #c9923e;
+        padding-bottom: 10px;
+        margin-bottom: 16px;
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: #7c1d21;
+      }
+      .wrap {
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .reveal {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      .mimo-card, .envelope-box, .polaroid-card, .vale-ticket {
+        background: #ffffff !important;
+        color: #3b0d11 !important;
+        border: 1px solid #d6b892 !important;
+        box-shadow: none !important;
+        backdrop-filter: none !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+        margin-bottom: 14px !important;
+      }
+      .by-catalina {
+        border-left: 5px solid #0284c7 !important;
+        background: #f0f9ff !important;
+      }
+      .by-sebastian {
+        border-left: 5px solid #db2777 !important;
+        background: #fdf2f8 !important;
+      }
+      .letter-paper {
+        background: #fffdf9 !important;
+        color: #3b0d11 !important;
+        border: 1px solid #e5b567 !important;
+        box-shadow: none !important;
+        padding: 16px !important;
+      }
+      .micro { color: #9e681c !important; }
+      h1, h2, h3, strong, p, blockquote, span, div {
+        color: #3b0d11 !important;
+      }
+      .author-badge.catalina {
+        background: #e0f2fe !important;
+        color: #0369a1 !important;
+        border-color: #7dd3fc !important;
+      }
+      .author-badge.sebastian {
+        background: #fce7f3 !important;
+        color: #be185d !important;
+        border-color: #f9a8d4 !important;
+      }
+      .photo-carousel {
+        display: block !important;
+        overflow: visible !important;
+        padding: 0 !important;
+      }
+      .photo-carousel .polaroid-card {
+        transform: none !important;
+        opacity: 1 !important;
+        width: 100% !important;
+      }
+      .carousel-controls, .view-toggle-group, .reaction-bar, .polaroid-washi, .polaroid-sticker {
+        display: none !important;
+      }
+      .polaroid-card img {
+        max-height: 280px !important;
+        height: auto !important;
+        object-fit: contain !important;
+        background: #faf3ea !important;
+      }
+    }
   `;
   document.head.appendChild(st);
 
@@ -542,7 +1223,7 @@ function compressImage(file, maxW = 1280, quality = 0.82) {
   });
 }
 
-// ---------- Capa de datos blindada (auto-adapta columnas faltantes en Supabase) ----------
+// ---------- Capa de datos blindada (guarda y actualiza al instante en Supabase) ----------
 const DB = {
   async list(t) {
     if (sb) {
@@ -557,6 +1238,7 @@ const DB = {
     const extraMeta = {
       created_by: fullRow.created_by || currentUser || 'sebastian',
       memory_date: fullRow.memory_date || fullRow.date || '',
+      memory_time: fullRow.memory_time || fullRow.time || '',
       caption: fullRow.caption || fullRow.description || fullRow.title || '',
       description: fullRow.description || fullRow.caption || '',
       lat: fullRow.lat ?? null,
@@ -567,7 +1249,6 @@ const DB = {
 
     if (sb) {
       let attemptRow = { ...fullRow };
-      // Garantiza compatibilidad si la tabla usa 'title' o 'note' en lugar de 'caption'
       if (t === 'recuerdos' && !attemptRow.title && attemptRow.caption) {
         attemptRow.title = attemptRow.caption;
       }
@@ -575,8 +1256,7 @@ const DB = {
       let data = null;
       let error = null;
 
-      // Reintenta eliminando automáticamente cualquier columna que no exista en la tabla de Supabase
-      for (let tries = 0; tries < 8; tries++) {
+      for (let tries = 0; tries < 10; tries++) {
         const res = await sb.from(t).insert(attemptRow).select().single();
         data = res.data;
         error = res.error;
@@ -610,14 +1290,36 @@ const DB = {
   },
 
   async upd(t, id, p) {
+    if (!id) return;
     if (sb) {
-      const { error } = await sb.from(t).update(p).eq('id', id);
-      if (error) throw new Error(error.message);
+      let attemptPatch = { ...p };
+      for (let tries = 0; tries < 8; tries++) {
+        const { error } = await sb.from(t).update(attemptPatch).eq('id', id);
+        if (!error) return;
+        const msg = error.message || '';
+        const match = msg.match(/Could not find the '([^']+)' column|column "([^"]+)" of relation/i);
+        const missingCol = match ? (match[1] || match[2]) : null;
+        if (missingCol && Object.prototype.hasOwnProperty.call(attemptPatch, missingCol)) {
+          delete attemptPatch[missingCol];
+          continue;
+        }
+        throw new Error(error.message);
+      }
       return;
     }
     const a = LS('t_' + t) || [];
     const found = a.find(x => String(x.id) === String(id));
     if (found) Object.assign(found, p);
+    put('t_' + t, a);
+  },
+
+  async del(t, id) {
+    if (!id) return;
+    if (sb) {
+      await sb.from(t).delete().eq('id', id);
+      return;
+    }
+    const a = (LS('t_' + t) || []).filter(x => String(x.id) !== String(id));
     put('t_' + t, a);
   },
 
@@ -659,12 +1361,11 @@ const DB = {
   }
 };
 
-// Guarda metadatos completos (autor azul/rosa, fecha, coordenadas, mensaje secreto del pin)
 async function saveItemMeta(table, id, meta) {
   try {
     const curData = (C && C.data) ? { ...C.data } : {};
     const allMeta = curData.meta ? { ...curData.meta } : {};
-    allMeta[`${table}_${id}`] = meta;
+    allMeta[`${table}_${id}`] = { ...(allMeta[`${table}_${id}`] || {}), ...meta };
     curData.meta = allMeta;
     await DB.setCfg({ data: curData });
   } catch (e) {
@@ -677,19 +1378,21 @@ function getItemMeta(table, item) {
   return {
     created_by: item.created_by || fromCfg.created_by || 'sebastian',
     memory_date: item.memory_date || item.date || fromCfg.memory_date || '',
+    memory_time: item.memory_time || item.time || fromCfg.memory_time || '',
     caption: item.caption || fromCfg.caption || item.title || item.description || '',
     description: item.description || fromCfg.description || item.note || '',
     lat: item.lat ?? fromCfg.lat ?? null,
     lng: item.lng ?? fromCfg.lng ?? null,
     click_message: item.click_message || fromCfg.click_message || '',
-    maps_url: item.maps_url || fromCfg.maps_url || ''
+    maps_url: item.maps_url || fromCfg.maps_url || '',
+    reactions: fromCfg.reactions || item.reactions || {}
   };
 }
 
 // ---------- Estado global ----------
 let C = null;
 let unlocked = false;
-let currentUser = sessionStorage.getItem('mimo_user') || null; // 'catalina' | 'sebastian'
+let currentUser = sessionStorage.getItem('mimo_user') || null;
 let tick = null;
 let step = 0;
 let letterOpen = false;
@@ -703,6 +1406,14 @@ let mainMap = null;
 let pickerMap = null;
 let wizardMap = null;
 let selectedPlaceIdx = null;
+let pendingPhotoMeta = { date: '', time: '', lat: null, lng: null };
+let galleryViewMode = 'carousel';
+let activePhotoSlide = 0;
+let activeLightboxIdx = null;
+let lastTapTime = 0;
+let chimeEnabled = LS('mimo_chime') !== false;
+let lastSeenBeatId = LS('mimo_last_seen_beat') || '';
+let pollTimer = null;
 
 let state = {
   recuerdos: [],
@@ -724,8 +1435,8 @@ const defaultDraft = {
     'La paz que siento cuando estoy contigo',
     'Tu forma tan única y bonita de ver la vida'
   ],
-  photos: [], // { file?, url?, caption, date }
-  places: [], // { title, description, date, lat, lng, click_message }
+  photos: [],
+  places: [],
   vales: [
     { title: 'Vale por una cena romántica', description: 'Tú eliges el lugar o yo cocino tu plato favorito.' },
     { title: 'Vale por un masaje relajante', description: 'Sin límite de tiempo y con cero afanes.' },
@@ -736,13 +1447,22 @@ const defaultDraft = {
   yesText: 'Sí, acepto ❤️'
 };
 
-let D = { ...defaultDraft, ...(LS('mimo_draft_v3') || {}) };
-const saveDraft = () => {
+let D = { ...defaultDraft, ...(LS('mimo_draft_v4') || {}) };
+const saveDraftLocal = () => {
   const safeCopy = {
     ...D,
-    photos: (D.photos || []).map(p => ({ url: p.url || '', caption: p.caption || '', date: p.date || '' }))
+    photos: (D.photos || []).map(p => ({
+      id: p.id || '',
+      url: p.url || '',
+      caption: p.caption || '',
+      date: p.date || '',
+      time: p.time || '',
+      lat: p.lat ?? null,
+      lng: p.lng ?? null,
+      mapped: Boolean(p.mapped)
+    }))
   };
-  put('mimo_draft_v3', safeCopy);
+  put('mimo_draft_v4', safeCopy);
 };
 
 // ---------- Audio de fondo continuo ----------
@@ -861,22 +1581,40 @@ function initScrollReveal() {
   els.forEach(el => obs.observe(el));
 }
 
-// ---------- Suscripción en tiempo real a "Te extraño" y cambios ----------
+// ---------- Suscripción en tiempo real + Respaldo iOS Safari ----------
+function handleIncomingConfigUpdate(newCfg) {
+  if (!newCfg) return;
+  const prevBeats = C?.data?.heartbeats || [];
+  const prevMoods = C?.data?.moods || {};
+  C = newCfg;
+  const newBeats = C?.data?.heartbeats || [];
+
+  if (newBeats.length > prevBeats.length) {
+    const last = newBeats[newBeats.length - 1];
+    if (last && last.from !== currentUser && last.id !== lastSeenBeatId) {
+      const senderName = last.from === 'catalina' ? (C?.data?.her || 'Catalina') : (C?.data?.his || 'Sebastian');
+      playCuteChime();
+      triggerLocalNotification(`💌 ${senderName} te extraña`, last.message || 'Te envió un latido de amor');
+      toast(`💌 ${senderName}: "${last.message}"`);
+    }
+  }
+
+  const partnerKey = currentUser === 'catalina' ? 'sebastian' : 'catalina';
+  const oldPartnerMood = prevMoods[partnerKey]?.at || '';
+  const newPartnerMood = C?.data?.moods?.[partnerKey]?.at || '';
+  if (newPartnerMood && newPartnerMood !== oldPartnerMood && unlocked && currentUser) {
+    const senderName = partnerKey === 'catalina' ? (C?.data?.her || 'Catalina') : (C?.data?.his || 'Sebastian');
+    const moodTxt = C?.data?.moods?.[partnerKey]?.label || '';
+    playCuteChime();
+    toast(`🌸 ${senderName} actualizó su estado: ${moodTxt}`);
+  }
+}
+
 function subscribeRealtime() {
   if (!sb) return;
   sb.channel('nuestra-historia-live')
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'app_config', filter: 'id=eq.1' }, (payload) => {
-      const prevBeats = C?.data?.heartbeats?.length || 0;
-      C = payload.new;
-      const newBeats = C?.data?.heartbeats || [];
-      if (newBeats.length > prevBeats) {
-        const last = newBeats[newBeats.length - 1];
-        if (last && last.from !== currentUser) {
-          const senderName = last.from === 'catalina' ? (C?.data?.her || 'Catalina') : (C?.data?.his || 'Sebastian');
-          triggerLocalNotification(`💌 ${senderName} te extraña`, last.message || 'Te envió un latido de amor');
-          toast(`💌 ${senderName}: "${last.message}"`);
-        }
-      }
+      handleIncomingConfigUpdate(payload.new);
       if (unlocked && currentUser) renderMain();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'recuerdos' }, async () => {
@@ -891,11 +1629,43 @@ function subscribeRealtime() {
       state.lugares = await DB.list('lugares');
       if (unlocked && currentUser) renderMain();
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'cartas' }, async () => {
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'cartas' }, async (payload) => {
+      state.cartas = await DB.list('cartas');
+      const row = payload.new || {};
+      const meta = getItemMeta('cartas', row);
+      if (meta.created_by !== currentUser && unlocked && currentUser) {
+        const senderName = meta.created_by === 'catalina' ? (C?.data?.her || 'Catalina') : (C?.data?.his || 'Sebastian');
+        playCuteChime();
+        triggerLocalNotification(`✍️ Nueva nota de ${senderName}`, row.title || 'Te dejó una nota en el diario');
+        toast(`✍️ ${senderName} te dejó una nota: "${row.title || 'Nota de amor'}"`);
+      }
+      if (unlocked && currentUser) renderMain();
+    })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'cartas' }, async () => {
       state.cartas = await DB.list('cartas');
       if (unlocked && currentUser) renderMain();
     })
     .subscribe();
+
+  // Respaldo cada 12s por si iOS suspende el WebSocket en segundo plano
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    if (!unlocked || !currentUser || document.hidden) return;
+    try {
+      const freshCfg = await DB.cfg();
+      const prevLen = C?.data?.heartbeats?.length || 0;
+      const freshLen = freshCfg?.data?.heartbeats?.length || 0;
+      if (freshCfg && (freshLen !== prevLen || JSON.stringify(freshCfg.data?.moods) !== JSON.stringify(C?.data?.moods))) {
+        handleIncomingConfigUpdate(freshCfg);
+        renderMain();
+      }
+      const freshCartas = await DB.list('cartas');
+      if (freshCartas.length !== state.cartas.length) {
+        state.cartas = freshCartas;
+        renderMain();
+      }
+    } catch {}
+  }, 12000);
 }
 
 // ============================================================================
@@ -989,6 +1759,263 @@ window.selectProfile = (who) => {
   renderMain();
 };
 
+
+
+// ---------- Campanita Cute con Web Audio API (sin archivos externos) ----------
+window.playCuteChime = () => {
+  if (!chimeEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [659.25, 830.61, 987.77, 1318.51]; // Mi5 - Sol#5 - Si5 - Mi6
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.09);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + i * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.11, ctx.currentTime + i * 0.09 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + i * 0.09 + 0.42);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + i * 0.09);
+      osc.stop(ctx.currentTime + i * 0.09 + 0.45);
+    });
+  } catch (e) {
+    console.warn('Chime:', e);
+  }
+};
+
+window.toggleChime = () => {
+  chimeEnabled = !chimeEnabled;
+  put('mimo_chime', chimeEnabled);
+  if (chimeEnabled) {
+    playCuteChime();
+    toast('🔔 Campanita activada para nuevos latidos y notas');
+  } else {
+    toast('🔕 Campanita silenciada');
+  }
+  renderMain();
+};
+
+window.markBeatsAsSeen = () => {
+  const beats = C?.data?.heartbeats || [];
+  const theirBeats = beats.filter(b => b.from !== currentUser);
+  if (theirBeats.length) {
+    lastSeenBeatId = theirBeats[theirBeats.length - 1].id || '';
+    put('mimo_last_seen_beat', lastSeenBeatId);
+    renderMain();
+  }
+};
+
+window.openBeatsHistoryModal = () => {
+  markBeatsAsSeen();
+  const his = C?.data?.his || 'Sebastian';
+  const her = C?.data?.her || 'Catalina';
+  const beats = C?.data?.heartbeats || [];
+
+  $('#modal').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
+      <div class="modal-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <span class="micro">Bandeja de Latidos 💌</span>
+          <button type="button" class="btn-ghost" style="padding:4px 10px;font-size:11px;" onclick="toggleChime()">
+            ${chimeEnabled ? '🔔 Sonido ON' : '🔕 Sonido OFF'}
+          </button>
+        </div>
+        <h3 class="serif" style="font-size:23px;margin:0 0 12px;">Nuestros “Te extraño”</h3>
+
+        <div class="beat-history-list" id="beat-history-scroll">
+          ${beats.length === 0 ? `
+            <p style="font-size:13px;color:var(--ivory-soft);text-align:center;padding:18px 0;">
+              Aún no hay latidos registrados. ¡Envía el primero abajo! 💌
+            </p>
+          ` : beats.map(b => {
+            const isMine = b.from === currentUser;
+            const isCatSender = b.from === 'catalina';
+            const senderLabel = isCatSender ? her : his;
+            return `
+              <div class="beat-bubble ${isMine ? 'mine' : `theirs ${isCatSender ? 'by-catalina' : 'by-sebastian'}`}">
+                <div style="font-size:10px;color:var(--gold);font-weight:700;margin-bottom:2px;">
+                  ${isCatSender ? '💙' : '🩷'} ${esc(senderLabel)} · ${fmtTime(b.at)}
+                </div>
+                <div>${esc(b.message)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <form style="margin-top:12px;" onsubmit="event.preventDefault(); const v=$('#inbox-beat-inp').value.trim(); if(v){ sendQuickBeat(v); }">
+          <div style="display:flex;gap:8px;">
+            <input id="inbox-beat-inp" class="inp" style="margin-bottom:0;" placeholder="Escribe una respuesta rápida..." required />
+            <button type="submit" class="btn-ivory" style="padding:10px 16px;white-space:nowrap;">Enviar 💌</button>
+          </div>
+        </form>
+        <div style="text-align:right;margin-top:10px;">
+          <button type="button" class="btn-ghost" style="padding:6px 14px;font-size:12px;" onclick="closeM()">Cerrar</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  setTimeout(() => {
+    const sc = $('#beat-history-scroll');
+    if (sc) sc.scrollTop = sc.scrollHeight;
+  }, 30);
+};
+
+window.reactToCarta = async (cartaId, emoji, ev) => {
+  if (ev) {
+    ev.stopPropagation();
+    spawnSparkles(ev.clientX || window.innerWidth / 2, ev.clientY || 300, [emoji, '✨', '💌']);
+  }
+  const item = state.cartas.find(c => String(c.id) === String(cartaId));
+  if (!item) return;
+  const meta = getItemMeta('cartas', item);
+  const reactions = { ...(meta.reactions || {}) };
+  reactions[emoji] = (reactions[emoji] || 0) + 1;
+  await saveItemMeta('cartas', item.id, { reactions });
+  renderMain();
+};
+
+// ---------- Efectos Cute: Destellos al tocar, Reacciones y Estado de Ánimo ----------
+window.spawnSparkles = (x, y, symbols = ['✨', '🩷', '🌸']) => {
+  for (let i = 0; i < 4; i++) {
+    const sp = document.createElement('span');
+    sp.className = 'sparkle-particle';
+    sp.textContent = symbols[i % symbols.length];
+    const dx = ((Math.random() - 0.5) * 64).toFixed(0) + 'px';
+    sp.style.left = (x + (Math.random() - 0.5) * 24) + 'px';
+    sp.style.top = (y + (Math.random() - 0.5) * 18) + 'px';
+    sp.style.setProperty('--dx', dx);
+    document.body.appendChild(sp);
+    setTimeout(() => sp.remove(), 880);
+  }
+};
+
+window.setMyMood = async (moodLabel, ev) => {
+  if (ev) spawnSparkles(ev.clientX || window.innerWidth / 2, ev.clientY || 180, ['🌸', '✨', '💕']);
+  const who = currentUser || 'sebastian';
+  try {
+    const curData = (C && C.data) ? { ...C.data } : {};
+    const moods = { ...(curData.moods || {}) };
+    moods[who] = { label: moodLabel, at: new Date().toISOString() };
+    curData.moods = moods;
+    await DB.setCfg({ data: curData });
+    toast(`Tu estado ahora es: ${moodLabel}`);
+    renderMain();
+  } catch (e) {
+    toast(e.message, true);
+  }
+};
+
+window.reactToPhoto = async (idx, emoji, ev) => {
+  if (ev) {
+    ev.stopPropagation();
+    spawnSparkles(ev.clientX || window.innerWidth / 2, ev.clientY || 300, [emoji, '✨', '🩷']);
+  }
+  const item = state.recuerdos[idx];
+  if (!item || !item.id) return;
+  const meta = getItemMeta('recuerdos', item);
+  const reactions = { ...(meta.reactions || {}) };
+  reactions[emoji] = (reactions[emoji] || 0) + 1;
+  await saveItemMeta('recuerdos', item.id, { reactions });
+  if (activeLightboxIdx === idx) openLightbox(idx);
+  else renderMain();
+};
+
+window.handlePhotoTap = (idx, ev) => {
+  const now = Date.now();
+  const wrap = ev?.currentTarget;
+  if (now - lastTapTime < 310) {
+    lastTapTime = 0;
+    if (wrap) {
+      const h = document.createElement('div');
+      h.className = 'double-tap-heart';
+      h.textContent = '❤️';
+      wrap.appendChild(h);
+      setTimeout(() => h.remove(), 880);
+    }
+    reactToPhoto(idx, '❤️', ev);
+  } else {
+    lastTapTime = now;
+    setTimeout(() => {
+      if (lastTapTime === now) {
+        lastTapTime = 0;
+        openLightbox(idx);
+      }
+    }, 315);
+  }
+};
+
+window.setGalleryViewMode = (mode) => {
+  galleryViewMode = mode;
+  renderMain();
+};
+
+window.scrollPhotoCarousel = (dir) => {
+  const track = $('#photo-carousel-track');
+  if (!track) return;
+  const cards = [...track.querySelectorAll('.polaroid-card')];
+  if (!cards.length) return;
+  const nextIdx = Math.max(0, Math.min(cards.length - 1, activePhotoSlide + dir));
+  activePhotoSlide = nextIdx;
+  cards[nextIdx].scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  updateCarouselIndicators();
+};
+
+window.goToPhotoSlide = (idx) => {
+  const track = $('#photo-carousel-track');
+  if (!track) return;
+  const cards = [...track.querySelectorAll('.polaroid-card')];
+  if (!cards[idx]) return;
+  activePhotoSlide = idx;
+  cards[idx].scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  updateCarouselIndicators();
+};
+
+function updateCarouselIndicators() {
+  const track = $('#photo-carousel-track');
+  if (!track) return;
+  const cards = [...track.querySelectorAll('.polaroid-card')];
+  cards.forEach((c, i) => c.classList.toggle('is-active', i === activePhotoSlide));
+  $$('.carousel-dot').forEach((d, i) => d.classList.toggle('active', i === activePhotoSlide));
+  const counter = $('#carousel-counter-lbl');
+  if (counter && cards.length) counter.textContent = `${activePhotoSlide + 1} / ${cards.length}`;
+}
+
+function initPhotoCarousel() {
+  const track = $('#photo-carousel-track');
+  if (!track) return;
+  const cards = [...track.querySelectorAll('.polaroid-card')];
+  if (!cards.length) return;
+  if (activePhotoSlide >= cards.length) activePhotoSlide = cards.length - 1;
+  updateCarouselIndicators();
+
+  let scrollTimer = null;
+  track.addEventListener('scroll', () => {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      const center = track.scrollLeft + track.offsetWidth / 2;
+      let closest = 0;
+      let minDist = Infinity;
+      cards.forEach((card, idx) => {
+        const cardCenter = card.offsetLeft + card.offsetWidth / 2;
+        const dist = Math.abs(center - cardCenter);
+        if (dist < minDist) {
+          minDist = dist;
+          closest = idx;
+        }
+      });
+      if (closest !== activePhotoSlide) {
+        activePhotoSlide = closest;
+        updateCarouselIndicators();
+      }
+    }, 60);
+  }, { passive: true });
+}
+
 // ---------- Renderizado del Mapa Principal Interactivo ----------
 function createPinIcon(isCat) {
   if (!window.L) return null;
@@ -1013,9 +2040,7 @@ function initMainMap() {
   const her = C?.data?.her || 'Catalina';
 
   mainMap = window.L.map(el, { zoomControl: true }).setView([4.6533, -74.0836], 11);
-  window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; OpenStreetMap'
-  }).addTo(mainMap);
+  attachFreeTileLayer(mainMap);
 
   const bounds = [];
   state.lugares.forEach((l, idx) => {
@@ -1026,11 +2051,11 @@ function initMainMap() {
       const isCatItem = meta.created_by === 'catalina';
       const marker = window.L.marker([lat, lng], { icon: createPinIcon(isCatItem) }).addTo(mainMap);
       const msgText = meta.click_message || meta.description || l.description || '';
-      const dateStr = fmtDate(meta.memory_date || l.created_at);
+      const dateStr = fmtDate(meta.memory_date || l.created_at, meta.memory_time);
       marker.bindPopup(`
         <div style="min-width:190px;max-width:240px;">
           <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:#e5b567;font-weight:700;">
-            ${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`} · ${esc(dateStr)}
+            ${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`} · ${dateStr}
           </div>
           <div style="font-family:'Playfair Display',serif;font-size:16px;font-weight:700;margin:3px 0 5px;">
             📍 ${esc(l.title)}
@@ -1074,7 +2099,7 @@ function renderSelectedPlaceCard() {
   box.innerHTML = `
     <div class="place-reveal-box ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-        <span style="font-size:11px;color:var(--gold);font-weight:700;">📅 ${fmtDate(meta.memory_date || l.created_at)}</span>
+        <span style="font-size:11px;color:var(--gold);font-weight:700;">📅 ${fmtDate(meta.memory_date || l.created_at, meta.memory_time)}</span>
         <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
       </div>
       <h3 class="serif" style="font-size:20px;margin:0 0 6px;">📍 ${esc(l.title)}</h3>
@@ -1104,6 +2129,23 @@ window.focusPlaceOnMap = (idx) => {
   if (mainMap && !isNaN(lat) && !isNaN(lng)) {
     mainMap.flyTo([lat, lng], 16, { duration: 1.1 });
     $('#main-love-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+};
+
+window.jumpToPhotoCoords = (idx) => {
+  const item = state.recuerdos[idx];
+  if (!item) return;
+  const meta = getItemMeta('recuerdos', item);
+  const numLat = parseFloat(meta.lat);
+  const numLng = parseFloat(meta.lng);
+  const label = meta.caption || item.title || 'Ubicación de la foto';
+  if (mainMap && !isNaN(numLat) && !isNaN(numLng)) {
+    $('#main-love-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    mainMap.flyTo([numLat, numLng], 16, { duration: 1.1 });
+    window.L.popup()
+      .setLatLng([numLat, numLng])
+      .setContent(`<div style="font-size:13px;font-weight:700;">📸 ${esc(label)}</div><div style="font-size:11px;color:#e5b567;">${numLat}, ${numLng}</div>`)
+      .openOn(mainMap);
   }
 };
 
@@ -1143,14 +2185,19 @@ function renderMain() {
 
   $('#root').innerHTML = `
     <div class="wrap">
-      <!-- Barra superior con perfil activo y notificaciones -->
+      <!-- Barra superior con perfil activo, campanita y bandeja de latidos -->
       <div class="top-bar">
         <button class="user-pill ${isCat ? 'catalina' : 'sebastian'}" onclick="renderProfileSelector()" title="Cambiar perfil">
           ${isCat ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`} ▾
         </button>
         <div style="display:flex;gap:6px;align-items:center;">
-          ${!notifGranted ? `<button class="btn-ghost" style="padding:6px 11px;font-size:11px;" onclick="requestPushPermission()">🔔 Activar avisos</button>` : `<span style="font-size:11px;color:var(--gold);padding-right:6px;">🔔 Activo</span>`}
-          <button class="btn-ghost" style="padding:6px 11px;font-size:11px;" onclick="openMissYouModal()">💌 Te extraño</button>
+          <button class="btn-ghost" style="padding:6px 9px;font-size:12px;" onclick="toggleChime()" title="Sonido de notificaciones">
+            ${chimeEnabled ? '🔔' : '🔕'}
+          </button>
+          ${!notifGranted ? `<button class="btn-ghost" style="padding:6px 10px;font-size:11px;" onclick="requestPushPermission()">Activar avisos</button>` : ''}
+          <button class="btn-ghost" style="padding:6px 11px;font-size:11px;" onclick="openBeatsHistoryModal()">
+            💌 Latidos ${lastReceived && lastReceived.id !== lastSeenBeatId ? `<span class="beat-badge-count">1</span>` : (beats.length ? `<span style="color:var(--gold);">(${beats.length})</span>` : '')}
+          </button>
         </div>
       </div>
 
@@ -1161,18 +2208,27 @@ function renderMain() {
       ` : ''}
 
       ${lastReceived ? `
-        <div class="mimo-card reveal ${lastReceived.from === 'catalina' ? 'by-catalina' : 'by-sebastian'}" style="padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
-          <div>
-            <div class="micro" style="font-size:10px;">💌 Latido recibido de ${esc(partnerName)}</div>
-            <div style="font-size:14px;font-weight:600;margin-top:3px;">"${esc(lastReceived.message)}"</div>
-            <div style="font-size:11px;color:var(--ivory-soft);margin-top:2px;">${fmtTime(lastReceived.at)}</div>
+        <div class="mimo-card reveal ${lastReceived.from === 'catalina' ? 'by-catalina' : 'by-sebastian'}" style="padding:14px 18px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div>
+              <div class="micro" style="font-size:10px;">
+                💌 Latido recibido de ${esc(partnerName)} ${lastReceived.id !== lastSeenBeatId ? '· ✨ NUEVO' : ''}
+              </div>
+              <div style="font-size:14px;font-weight:600;margin-top:3px;">“${esc(lastReceived.message)}”</div>
+              <div style="font-size:11px;color:var(--ivory-soft);margin-top:2px;">${fmtTime(lastReceived.at)}</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;flex-shrink:0;">
+              <button class="btn-ivory" style="padding:7px 13px;font-size:12px;" onclick="markBeatsAsSeen();sendQuickBeat('¡Yo también te extraño muchísimo! 🥺❤️')">Responder</button>
+              <button class="btn-ghost" style="padding:4px 10px;font-size:10px;" onclick="openBeatsHistoryModal()">Ver todos (${beats.length})</button>
+            </div>
           </div>
-          <button class="btn-ivory" style="padding:8px 14px;font-size:12px;" onclick="sendQuickBeat('¡Yo también te extraño muchísimo! 🥺❤️')">Responder</button>
         </div>
       ` : ''}
 
+      <div class="print-only-header">📖 Nuestro Diario de Amor · ${esc(his)} &amp; ${esc(her)}</div>
+
       <!-- Cabecera y Contador en vivo Mimo Gift -->
-      <header class="reveal" style="text-align:center;padding:12px 6px 20px;">
+      <header id="sec-print-cover" class="reveal" style="text-align:center;padding:12px 6px 20px;">
         <div class="micro" style="margin-bottom:8px;">Nuestra Historia</div>
         <h1 class="serif" style="font-size:38px;line-height:1.15;margin:0 0 12px;font-weight:700;">
           ${esc(his)} <span class="italic" style="color:var(--gold);font-weight:400;">&amp;</span> ${esc(her)}
@@ -1205,18 +2261,22 @@ function renderMain() {
       ` : ''}
 
       <!-- Sobre Interactivo con Sello de Lacre (MENSAJE PRIVADO) -->
-      <section class="envelope-box reveal">
+      <section id="sec-print-letter" class="envelope-box reveal">
         <span class="corner tl"></span><span class="corner tr"></span>
         <span class="corner bl"></span><span class="corner br"></span>
-        <div class="micro">Mensaje Privado</div>
+        <div class="micro">💌 Mensaje Privado · Toca el sello</div>
         ${!letterOpen ? `
-          <div class="wax-seal" onclick="toggleLetter(true)" title="Toca para romper el sello">❤️</div>
+          <div class="wax-seal" onclick="spawnSparkles(event.clientX, event.clientY, ['❤️','✨','💌']);toggleLetter(true)" title="Toca para romper el sello">❤️</div>
           <button class="btn-ghost" style="letter-spacing:0.14em;font-size:11px;text-transform:uppercase;" onclick="toggleLetter(true)">
-            Abrir carta
+            Abrir carta ✨
           </button>
         ` : `
           <div class="letter-paper">
-            ${esc(cfgData.letter || 'Desde que llegaste a mi vida todo tiene más sentido. Gracias por cada risa, cada mirada y cada momento juntos.')}
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="letter-stamp">💌 Para ${esc(her)} · Con todo mi amor</span>
+              <span style="font-size:16px;">🎀</span>
+            </div>
+            <div>${esc(cfgData.letter || 'Desde que llegaste a mi vida todo tiene más sentido. Gracias por cada risa, cada mirada y cada momento juntos.')}</div>
             <div style="margin-top:16px;text-align:right;">
               <button class="btn-ghost" style="color:#7c1d21;border-color:rgba(124,29,33,0.3);font-size:12px;" onclick="toggleLetter(false)">
                 Cerrar carta
@@ -1227,7 +2287,7 @@ function renderMain() {
       </section>
 
       <!-- Tarjeta editorial "Lo que más amo de..." -->
-      <section class="mimo-card reveal" style="text-align:center;">
+      <section id="sec-print-reasons" class="mimo-card reveal" style="text-align:center;">
         <div class="micro" style="margin-bottom:6px;">Detalles que enamoran</div>
         <h2 class="serif italic" style="font-size:24px;margin:0 0 12px;">Lo que más amo de ${esc(her)}</h2>
         <p style="font-size:16px;line-height:1.6;color:var(--ivory);margin:0 0 16px;min-height:48px;">
@@ -1239,61 +2299,129 @@ function renderMain() {
         </div>
       </section>
 
-      <!-- Módulo "Te extraño" directo -->
-      <section class="mimo-card reveal" style="text-align:center;">
-        <div class="micro" style="margin-bottom:6px;">Conexión Instantánea</div>
+      <!-- Módulo "Te extraño" + Estado de Ánimo Cute -->
+      <section class="mimo-card reveal no-print" style="text-align:center;">
+        <div class="micro" style="margin-bottom:6px;">Conexión Instantánea &amp; Moods 🌸</div>
         <h2 class="serif" style="font-size:23px;margin:0 0 8px;">¿Pensando en ${esc(partnerName)}?</h2>
-        <p style="font-size:13px;color:var(--ivory-soft);margin:0 0 16px;">
-          Envíale una notificación directa a su celular con un toque
-        </p>
+        ${(() => {
+          const moods = cfgData.moods || {};
+          const catMood = moods.catalina?.label || '✨ Feliz';
+          const sebMood = moods.sebastian?.label || '🥰 Enamorado';
+          const myMood = isCat ? catMood : sebMood;
+          const moodOpts = ['🥰 Enamorada/o', '🥺 Te extraño', '😴 Con sueñito', '✨ Feliz', '🍫 Antojo dulce', '🫂 Quiero mimos'];
+          return `
+            <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+              <span class="author-badge catalina">💙 ${esc(her)}: ${esc(catMood)}</span>
+              <span class="author-badge sebastian">🩷 ${esc(his)}: ${esc(sebMood)}</span>
+            </div>
+            <div style="font-size:11px;color:var(--ivory-soft);margin-bottom:4px;">Toca cómo te sientes ahorita:</div>
+            <div class="mood-pills" style="margin-bottom:14px;">
+              ${moodOpts.map(m => `<button type="button" class="mood-chip ${myMood === m ? 'selected' : ''}" onclick="setMyMood('${m}', event)">${m}</button>`).join('')}
+            </div>
+          `;
+        })()}
         <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;">
-          <button class="btn-ivory" onclick="sendQuickBeat('Te extraño mucho 🥺💌')">💌 Te extraño</button>
-          <button class="btn-ghost" onclick="sendQuickBeat('Necesito un abrazo tuyo 🫂')">🫂 Necesito un abrazo</button>
+          <button class="btn-ivory" onclick="spawnSparkles(event.clientX, event.clientY, ['💌','❤️','🥺']);sendQuickBeat('Te extraño mucho 🥺💌')">💌 Te extraño</button>
+          <button class="btn-ghost" onclick="spawnSparkles(event.clientX, event.clientY, ['🫂','💕','✨']);sendQuickBeat('Necesito un abrazo tuyo 🫂')">🫂 Necesito un abrazo</button>
           <button class="btn-ghost" onclick="openMissYouModal()">✍️ Mensaje personalizado</button>
         </div>
       </section>
 
-      <!-- Galería de Fotos del Diario Compartido -->
-      <section class="mimo-card reveal">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
+      <!-- Galería de Fotos del Diario Compartido (Carrusel Interactivo + Álbum Cute) -->
+      <section id="sec-print-photos" class="mimo-card reveal">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
           <div>
-            <div class="micro">Nuestros Recuerdos</div>
+            <div class="micro">Nuestros Recuerdos ✨</div>
             <h2 class="serif" style="font-size:24px;margin:4px 0 0;">Galería de momentos</h2>
           </div>
-          <button class="btn-ivory" style="padding:9px 15px;font-size:12px;" onclick="openAddPhotoModal()">+ Subir foto</button>
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${state.recuerdos.length > 1 ? `
+              <div class="view-toggle-group">
+                <button type="button" class="view-toggle-btn ${galleryViewMode === 'carousel' ? 'active' : ''}" onclick="setGalleryViewMode('carousel')">🎞️ Deslizar</button>
+                <button type="button" class="view-toggle-btn ${galleryViewMode === 'list' ? 'active' : ''}" onclick="setGalleryViewMode('list')">📖 Álbum</button>
+              </div>
+            ` : ''}
+            <button class="btn-ivory" style="padding:8px 14px;font-size:12px;" onclick="openAddPhotoModal()">+ Subir foto</button>
+          </div>
         </div>
 
-        <div class="photo-grid">
-          ${state.recuerdos.length === 0 ? `
-            <p style="font-size:13px;color:var(--ivory-soft);text-align:center;padding:18px 0;">
-              Aún no hay fotos publicadas. ¡Sube la primera arriba! 📸
-            </p>
-          ` : state.recuerdos.map((item, idx) => {
-            const meta = getItemMeta('recuerdos', item);
-            const isCatItem = meta.created_by === 'catalina';
-            const imgUrl = item.url || item.image_url || '';
-            const caption = meta.caption || item.title || 'Recuerdo especial';
-            const mDate = fmtDate(meta.memory_date || item.created_at);
-            return `
-              <article class="polaroid-card reveal ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
-                <img src="${esc(imgUrl)}" alt="${esc(caption)}" loading="lazy" onclick="openLightbox(${idx})" />
-                <div class="polaroid-meta">
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-                    <span style="font-size:11px;color:var(--gold);font-weight:600;">📅 ${esc(mDate)}</span>
-                    <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">
-                      ${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}
-                    </span>
+        ${state.recuerdos.length > 0 ? `
+          <p class="no-print" style="font-size:11px;color:var(--ivory-soft);margin:0 0 8px;">
+            ${galleryViewMode === 'carousel'
+              ? '👉 Desliza hacia los lados para recorrer nuestras fotos · Doble toque para dar ❤️'
+              : '✨ Toca cualquier foto para abrirla en pantalla completa · Doble toque para dar ❤️'}
+          </p>
+        ` : ''}
+
+        <div class="${galleryViewMode === 'carousel' && state.recuerdos.length > 0 ? 'photo-carousel-wrap' : ''}">
+          <div id="photo-carousel-track" class="${galleryViewMode === 'carousel' && state.recuerdos.length > 0 ? 'photo-carousel' : 'photo-grid'}">
+            ${state.recuerdos.length === 0 ? `
+              <p style="font-size:13px;color:var(--ivory-soft);text-align:center;padding:18px 0;">
+                Aún no hay fotos publicadas. ¡Sube la primera arriba! 📸
+              </p>
+            ` : state.recuerdos.map((item, idx) => {
+              const meta = getItemMeta('recuerdos', item);
+              const isCatItem = meta.created_by === 'catalina';
+              const imgUrl = item.url || item.image_url || '';
+              const caption = meta.caption || item.title || 'Recuerdo especial';
+              const mDate = fmtDate(meta.memory_date || item.created_at, meta.memory_time);
+              const hasGps = meta.lat !== null && meta.lng !== null && !isNaN(parseFloat(meta.lat));
+              const stickers = ['🎀', '🌸', '✨', '🦋', '💌', '🌷'];
+              const sticker = stickers[idx % stickers.length];
+              const tilt = idx % 2 === 0 ? '-1.2deg' : '1.2deg';
+              const rx = meta.reactions || {};
+              const reactEmojis = ['❤️', '🥰', '🥺', '✨'];
+              return `
+                <article id="print-photo-item-${idx}" style="--tilt:${tilt};" class="polaroid-card ${idx === activePhotoSlide ? 'is-active' : ''} ${galleryViewMode === 'list' ? 'reveal' : ''} ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
+                  <div class="polaroid-washi"></div>
+                  <div class="polaroid-sticker">${sticker}</div>
+                  <div class="polaroid-img-wrap" onclick="handlePhotoTap(${idx}, event)">
+                    <img src="${esc(imgUrl)}" alt="${esc(caption)}" loading="lazy" />
                   </div>
-                  <p style="margin:0;font-size:14px;line-height:1.5;color:var(--ivory);">${esc(caption)}</p>
-                </div>
-              </article>
-            `;
-          }).join('')}
+                  <div class="polaroid-meta">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                      <span style="font-size:11px;color:var(--gold);font-weight:600;">📅 ${mDate}</span>
+                      <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">
+                        ${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}
+                      </span>
+                    </div>
+                    <p style="margin:0 0 ${hasGps ? '8px' : '0'};font-size:14px;line-height:1.5;color:var(--ivory);">${esc(caption)}</p>
+                    ${hasGps ? `
+                      <button type="button" class="gps-pill" onclick="jumpToPhotoCoords(${idx})">
+                        📍 Ver ubicación en mapa (${Number(meta.lat).toFixed(4)}, ${Number(meta.lng).toFixed(4)})
+                      </button>
+                    ` : ''}
+                    <div class="reaction-bar">
+                      ${reactEmojis.map(em => {
+                        const cnt = rx[em] || 0;
+                        return `<button type="button" class="react-chip ${cnt > 0 ? 'has-count' : ''}" onclick="reactToPhoto(${idx}, '${em}', event)">${em}${cnt > 0 ? ` <span>${cnt}</span>` : ''}</button>`;
+                      }).join('')}
+                    </div>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>
+
+          ${galleryViewMode === 'carousel' && state.recuerdos.length > 1 ? `
+            <div class="carousel-controls no-print">
+              <button type="button" class="carousel-arrow" onclick="scrollPhotoCarousel(-1)" aria-label="Foto anterior">‹</button>
+              <div class="carousel-dots">
+                ${state.recuerdos.map((_, idx) => `
+                  <button type="button" class="carousel-dot ${idx === activePhotoSlide ? 'active' : ''}" onclick="goToPhotoSlide(${idx})" aria-label="Ir a foto ${idx + 1}"></button>
+                `).join('')}
+              </div>
+              <span id="carousel-counter-lbl" style="font-size:11px;color:var(--gold);font-weight:700;min-width:36px;text-align:center;">
+                ${Math.min(activePhotoSlide + 1, state.recuerdos.length)} / ${state.recuerdos.length}
+              </span>
+              <button type="button" class="carousel-arrow" onclick="scrollPhotoCarousel(1)" aria-label="Siguiente foto">›</button>
+            </div>
+          ` : ''}
         </div>
       </section>
 
       <!-- Mapa Interactivo de Lugares Especiales -->
-      <section class="mimo-card reveal">
+      <section id="sec-print-places" class="mimo-card reveal">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
           <div>
             <div class="micro">Mapa Interactivo</div>
@@ -1321,18 +2449,18 @@ function renderMain() {
                 <strong style="font-size:15px;">📍 ${esc(l.title)}</strong>
                 <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
               </div>
-              <div style="font-size:11px;color:var(--gold);margin-bottom:4px;">📅 ${fmtDate(meta.memory_date || l.created_at)}</div>
+              <div style="font-size:11px;color:var(--gold);margin-bottom:4px;">📅 ${fmtDate(meta.memory_date || l.created_at, meta.memory_time)}</div>
               <p style="margin:0;font-size:13px;color:var(--ivory-soft);line-height:1.45;">${esc(meta.description || l.description || '')}</p>
             </div>
           `;
         }).join('')}
       </section>
 
-      <!-- Cartas y Notas del Diario -->
-      <section class="mimo-card reveal">
+      <!-- Cartas y Notas del Diario (Muro Compartido en Tiempo Real) -->
+      <section id="sec-print-cartas" class="mimo-card reveal">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
           <div>
-            <div class="micro">Palabras del Corazón</div>
+            <div class="micro">Muro Compartido · En Vivo ✍️</div>
             <h2 class="serif" style="font-size:24px;margin:4px 0 0;">Cartas y notas</h2>
           </div>
           <button class="btn-ivory" style="padding:9px 15px;font-size:12px;" onclick="openAddCartaModal()">+ Escribir nota</button>
@@ -1340,26 +2468,37 @@ function renderMain() {
 
         ${state.cartas.length === 0 ? `
           <p style="font-size:13px;color:var(--ivory-soft);text-align:center;padding:12px 0;">
-            Aquí aparecerán las cartas y dedicatorias que se escriban el uno al otro ✍️
+            Déjale una notita sorpresa aquí; le aparecerá al instante en su pantalla ✍️💌
           </p>
-        ` : state.cartas.map(c => {
+        ` : [...state.cartas].reverse().map(c => {
           const meta = getItemMeta('cartas', c);
           const isCatItem = meta.created_by === 'catalina';
+          const rx = meta.reactions || {};
+          const reactEmojis = ['❤️', '🥺', '🥰', '✨'];
           return `
-            <div class="mimo-card ${isCatItem ? 'by-catalina' : 'by-sebastian'}" style="padding:16px;margin-bottom:12px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                <strong class="serif" style="font-size:17px;">${esc(c.title || 'Nota de amor')}</strong>
+            <div class="nota-sticky ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
+              <span class="nota-pin">📌</span>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;">
+                <strong class="serif" style="font-size:18px;">${esc(c.title || 'Nota de amor')}</strong>
                 <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
               </div>
-              <p style="margin:0 0 8px;font-size:14px;line-height:1.6;white-space:pre-wrap;">${esc(c.content || c.body || meta.caption)}</p>
-              <div style="font-size:11px;color:var(--ivory-soft);">${fmtDate(c.created_at)}</div>
+              <p style="margin:0 0 10px;font-size:14px;line-height:1.65;white-space:pre-wrap;">${esc(c.content || c.body || meta.caption)}</p>
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <div class="reaction-bar" style="margin-top:0;">
+                  ${reactEmojis.map(em => {
+                    const cnt = rx[em] || 0;
+                    return `<button type="button" class="react-chip ${cnt > 0 ? 'has-count' : ''}" onclick="reactToCarta('${esc(c.id)}', '${em}', event)">${em}${cnt > 0 ? ` <span>${cnt}</span>` : ''}</button>`;
+                  }).join('')}
+                </div>
+                <div style="font-size:11px;color:var(--ivory-soft);">${fmtTime(c.created_at)}</div>
+              </div>
             </div>
           `;
         }).join('')}
       </section>
 
       <!-- Cuponera de Vales de Amor -->
-      <section class="mimo-card reveal">
+      <section id="sec-print-vales" class="mimo-card reveal">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
           <div>
             <div class="micro">Cuponera Interactiva</div>
@@ -1389,7 +2528,7 @@ function renderMain() {
       </section>
 
       <!-- Pregunta Final con botón "No" evasivo -->
-      <section class="mimo-card reveal" style="text-align:center;padding:28px 20px;">
+      <section id="sec-print-proposal" class="mimo-card reveal" style="text-align:center;padding:28px 20px;">
         <div class="micro" style="margin-bottom:8px;">La Gran Pregunta</div>
         <h2 class="serif" style="font-size:28px;margin:0 0 10px;">${esc(cfgData.question || '¿Quieres ser mi novia?')}</h2>
 
@@ -1428,12 +2567,14 @@ function renderMain() {
           <button class="btn-ivory" onclick="openAddPhotoModal()">+ Añadir recuerdo</button>
           <button class="btn-ghost" onclick="openAddPlaceModal()">+ Añadir lugar</button>
           <button class="btn-ghost" onclick="openAddValeModal()">+ Nuevo vale</button>
+          <button class="btn-gold" onclick="openPrintModal()">🖨️ Imprimir / PDF</button>
         </div>
       </section>
 
       <!-- Pie de página discreto -->
-      <footer style="text-align:center;padding:10px 0 20px;font-size:12px;color:var(--ivory-soft);">
+      <footer class="no-print" style="text-align:center;padding:10px 0 20px;font-size:12px;color:var(--ivory-soft);">
         Hecho con amor para ${esc(his)} &amp; ${esc(her)} ·
+        <span style="text-decoration:underline;cursor:pointer;" onclick="openPrintModal()">Imprimir álbum 🖨️</span> ·
         <span style="text-decoration:underline;cursor:pointer;" onclick="openEditSettings()">Editar configuración</span>
       </footer>
     </div>
@@ -1447,6 +2588,7 @@ function renderMain() {
   setTimeout(() => {
     initMainMap();
     renderSelectedPlaceCard();
+    initPhotoCarousel();
   }, 60);
 }
 
@@ -1530,7 +2672,7 @@ window.sendQuickBeat = async (message) => {
     return;
   }
   missCooldown = true;
-  setTimeout(() => { missCooldown = false; }, 15000);
+  setTimeout(() => { missCooldown = false; }, 5000);
 
   const his = C?.data?.his || 'Sebastian';
   const her = C?.data?.her || 'Catalina';
@@ -1544,6 +2686,7 @@ window.sendQuickBeat = async (message) => {
     curData.heartbeats = beats.slice(-30);
     await DB.setCfg({ data: curData });
     if (navigator.vibrate) navigator.vibrate([70, 40, 70]);
+    playCuteChime();
     toast(`💌 Enviado a ${targetName}: "${message}"`);
     closeM();
     renderMain();
@@ -1581,21 +2724,44 @@ window.openMissYouModal = () => {
   `;
 };
 
-// ---------- Modales Colaborativos (Subir Foto, Punto en el Mapa, Vale, Nota, Lightbox) ----------
+// ---------- Modales Colaborativos (Subir Foto con EXIF iPhone, Punto en el Mapa, Vale, Nota, Lightbox) ----------
 window.openAddPhotoModal = () => {
   const isCat = currentUser === 'catalina';
+  pendingPhotoMeta = { date: new Date().toISOString().slice(0, 10), time: '', lat: null, lng: null };
+
   $('#modal').innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
       <div class="modal-box">
         <span class="author-badge ${isCat ? 'catalina' : 'sebastian'}" style="margin-bottom:8px;">
           ${isCat ? '💙 Subiendo como Catalina (Tarjeta Azul)' : '🩷 Subiendo como Sebastian (Tarjeta Rosa)'}
         </span>
-        <h3 class="serif" style="font-size:24px;margin:4px 0 12px;">Nuevo recuerdo en el diario 📸</h3>
+        <h3 class="serif" style="font-size:24px;margin:4px 0 8px;">Nuevo recuerdo en el diario 📸</h3>
+        <p style="font-size:11px;color:var(--ivory-soft);margin:0 0 10px;">
+          💡 En iPhone: al elegir foto en Fotos, toca <b>"Opciones"</b> abajo y activa <b>"Ubicación"</b> para detectar fecha, hora y GPS automático.
+        </p>
         <form id="add-photo-form">
           <label class="lbl">Selecciona una foto</label>
           <input id="new-photo-file" class="inp" type="file" accept="image/*" required />
-          <label class="lbl">Fecha del momento</label>
-          <input id="new-photo-date" class="inp" type="date" value="${new Date().toISOString().slice(0, 10)}" required />
+          <div id="exif-detect-banner" style="font-size:12px;color:var(--gold);margin-bottom:10px;"></div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div>
+              <label class="lbl">Fecha</label>
+              <input id="new-photo-date" class="inp" type="date" value="${pendingPhotoMeta.date}" required />
+            </div>
+            <div>
+              <label class="lbl">Hora</label>
+              <input id="new-photo-time" class="inp" type="time" value="" />
+            </div>
+          </div>
+
+          <div id="exif-map-opt" style="display:none;margin-bottom:10px;padding:10px 12px;border-radius:14px;background:rgba(229,181,103,0.12);border:1px solid rgba(229,181,103,0.38);">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+              <input id="new-photo-pin-map" type="checkbox" checked />
+              <span>📍 Marcar también esta ubicación en <b>Nuestros lugares</b> del mapa</span>
+            </label>
+          </div>
+
           <label class="lbl">Descripción / dedicatoria</label>
           <textarea id="new-photo-cap" class="txt" placeholder="Cuenta qué vivimos ese día..." required></textarea>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -1607,12 +2773,42 @@ window.openAddPhotoModal = () => {
     </div>
   `;
 
+  $('#new-photo-file').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const banner = $('#exif-detect-banner');
+    if (banner) banner.textContent = '⏳ Leyendo fecha, hora y ubicación de la foto...';
+    const meta = await extractPhotoMetadata(file);
+    pendingPhotoMeta = meta;
+    if (meta.date) $('#new-photo-date').value = meta.date;
+    if (meta.time) $('#new-photo-time').value = meta.time;
+
+    const parts = [];
+    if (meta.date) parts.push(`📅 ${meta.date}`);
+    if (meta.time) parts.push(`🕒 ${meta.time}`);
+    if (meta.lat !== null && meta.lng !== null) {
+      parts.push(`📍 GPS (${meta.lat}, ${meta.lng})`);
+      const opt = $('#exif-map-opt');
+      if (opt) opt.style.display = 'block';
+    } else {
+      const opt = $('#exif-map-opt');
+      if (opt) opt.style.display = 'none';
+    }
+    if (banner) {
+      banner.textContent = parts.length
+        ? `✨ Metadatos detectados: ${parts.join(' · ')}`
+        : 'ℹ️ Sin GPS EXIF en esta imagen (puedes ajustar fecha/hora manualmente).';
+    }
+  };
+
   $('#add-photo-form').onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('#btn-save-photo');
     const file = $('#new-photo-file').files[0];
     const mDate = $('#new-photo-date').value;
+    const mTime = $('#new-photo-time').value;
     const cap = $('#new-photo-cap').value.trim();
+    const alsoMap = $('#new-photo-pin-map')?.checked && pendingPhotoMeta.lat !== null;
     if (!file) return;
 
     btn.disabled = true;
@@ -1624,10 +2820,29 @@ window.openAddPhotoModal = () => {
         caption: cap,
         title: cap,
         memory_date: mDate,
+        memory_time: mTime,
+        lat: pendingPhotoMeta.lat,
+        lng: pendingPhotoMeta.lng,
         created_by: currentUser || 'sebastian'
       });
+
+      if (alsoMap) {
+        await DB.add('lugares', {
+          title: cap.slice(0, 48) || 'Recuerdo con foto',
+          description: cap,
+          maps_url: `https://www.google.com/maps?q=${pendingPhotoMeta.lat},${pendingPhotoMeta.lng}`,
+          lat: pendingPhotoMeta.lat,
+          lng: pendingPhotoMeta.lng,
+          click_message: cap,
+          memory_date: mDate,
+          memory_time: mTime,
+          created_by: currentUser || 'sebastian'
+        });
+        state.lugares = await DB.list('lugares');
+      }
+
       state.recuerdos = await DB.list('recuerdos');
-      toast('¡Foto añadida al diario! 📸');
+      toast(alsoMap ? '¡Foto y ubicación publicadas! 📸📍' : '¡Foto añadida al diario! 📸');
       closeM();
       renderMain();
     } catch (err) {
@@ -1639,34 +2854,114 @@ window.openAddPhotoModal = () => {
 };
 
 window.openLightbox = (idx) => {
-  const item = state.recuerdos[idx];
-  if (!item) return;
+  const total = state.recuerdos.length;
+  if (!total) return;
+  const safeIdx = ((idx % total) + total) % total;
+  activeLightboxIdx = safeIdx;
+  activePhotoSlide = safeIdx;
+  updateCarouselIndicators();
+
+  const item = state.recuerdos[safeIdx];
   const meta = getItemMeta('recuerdos', item);
   const isCatItem = meta.created_by === 'catalina';
   const his = C?.data?.his || 'Sebastian';
   const her = C?.data?.her || 'Catalina';
   const imgUrl = item.url || item.image_url || '';
+  const hasGps = meta.lat !== null && meta.lng !== null && !isNaN(parseFloat(meta.lat));
+  const rx = meta.reactions || {};
+  const reactEmojis = ['❤️', '🥰', '🥺', '✨'];
 
   $('#modal').innerHTML = `
-    <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
+    <div class="modal-backdrop" onclick="if(event.target===this){activeLightboxIdx=null;closeM();}">
       <div class="modal-box" style="padding:14px;">
-        <img src="${esc(imgUrl)}" style="width:100%;max-height:66vh;object-fit:contain;border-radius:16px;display:block;background:#120204;" />
+        ${total > 1 ? `
+          <div class="lb-story-bars">
+            ${state.recuerdos.map((_, i) => `
+              <div class="lb-story-seg ${i < safeIdx ? 'done' : (i === safeIdx ? 'active' : '')}" onclick="openLightbox(${i})"></div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div id="lb-swipe-stage" class="lb-stage">
+          ${total > 1 ? `<button type="button" class="lb-nav-btn prev" onclick="openLightbox(${safeIdx - 1})" aria-label="Anterior">‹</button>` : ''}
+          <img id="lb-active-img" src="${esc(imgUrl)}" style="width:100%;max-height:60vh;object-fit:contain;border-radius:16px;display:block;background:#120204;transition:transform 0.22s ease;" />
+          ${total > 1 ? `<button type="button" class="lb-nav-btn next" onclick="openLightbox(${safeIdx + 1})" aria-label="Siguiente">›</button>` : ''}
+        </div>
+
         <div style="padding:12px 4px 4px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <span style="font-size:12px;color:var(--gold);font-weight:600;">📅 ${fmtDate(meta.memory_date || item.created_at)}</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+            <span style="font-size:12px;color:var(--gold);font-weight:600;">📅 ${fmtDate(meta.memory_date || item.created_at, meta.memory_time)} · (${safeIdx + 1}/${total})</span>
             <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
           </div>
-          <p style="margin:0 0 12px;font-size:15px;line-height:1.55;">${esc(meta.caption || item.title || '')}</p>
-          <div style="text-align:right;">
-            <button class="btn-ivory" style="padding:8px 16px;font-size:12px;" onclick="closeM()">Cerrar</button>
+          <p style="margin:0 0 10px;font-size:15px;line-height:1.55;">${esc(meta.caption || item.title || '')}</p>
+          <div class="reaction-bar" style="margin-bottom:12px;">
+            ${reactEmojis.map(em => {
+              const cnt = rx[em] || 0;
+              return `<button type="button" class="react-chip ${cnt > 0 ? 'has-count' : ''}" onclick="reactToPhoto(${safeIdx}, '${em}', event)">${em}${cnt > 0 ? ` <span>${cnt}</span>` : ''}</button>`;
+            }).join('')}
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            ${hasGps ? `<button class="gps-pill" onclick="activeLightboxIdx=null;closeM();jumpToPhotoCoords(${safeIdx})">📍 Ver en mapa</button>` : '<span style="font-size:11px;color:var(--ivory-soft);">👉 Desliza para ver más fotos</span>'}
+            <button class="btn-ivory" style="padding:8px 16px;font-size:12px;" onclick="activeLightboxIdx=null;closeM()">Cerrar</button>
           </div>
         </div>
       </div>
     </div>
   `;
+
+  // Gestos táctiles (swipe horizontal + doble toque corazón) en el visor
+  const stage = $('#lb-swipe-stage');
+  const imgEl = $('#lb-active-img');
+  if (stage && imgEl) {
+    let startX = 0, deltaX = 0, dragging = false, tapStamp = 0;
+    stage.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      deltaX = 0;
+      dragging = true;
+      imgEl.style.transition = 'none';
+    }, { passive: true });
+
+    stage.addEventListener('touchmove', (e) => {
+      if (!dragging) return;
+      deltaX = e.touches[0].clientX - startX;
+      imgEl.style.transform = `translateX(${deltaX * 0.45}px) rotate(${(deltaX * 0.015).toFixed(2)}deg)`;
+    }, { passive: true });
+
+    stage.addEventListener('touchend', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      imgEl.style.transition = 'transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1)';
+      if (Math.abs(deltaX) > 52 && total > 1) {
+        openLightbox(deltaX < 0 ? safeIdx + 1 : safeIdx - 1);
+      } else {
+        imgEl.style.transform = 'translateX(0) rotate(0deg)';
+        if (Math.abs(deltaX) < 10) {
+          const now = Date.now();
+          if (now - tapStamp < 310) {
+            tapStamp = 0;
+            const h = document.createElement('div');
+            h.className = 'double-tap-heart';
+            h.textContent = '❤️';
+            stage.appendChild(h);
+            setTimeout(() => h.remove(), 880);
+            reactToPhoto(safeIdx, '❤️', e.changedTouches?.[0] ? { clientX: e.changedTouches[0].clientX, clientY: e.changedTouches[0].clientY, stopPropagation: () => {} } : null);
+          } else {
+            tapStamp = now;
+          }
+        }
+      }
+    });
+  }
 };
 
-// Modal para añadir un punto en el mapa con fecha, historia y mensaje secreto al darle clic
+document.addEventListener('keydown', (e) => {
+  if (activeLightboxIdx === null) return;
+  if (e.key === 'ArrowRight') openLightbox(activeLightboxIdx + 1);
+  else if (e.key === 'ArrowLeft') openLightbox(activeLightboxIdx - 1);
+  else if (e.key === 'Escape') { activeLightboxIdx = null; closeM(); }
+});
+
 window.openAddPlaceModal = () => {
   const isCat = currentUser === 'catalina';
   let pickedLat = 4.6533;
@@ -1713,9 +3008,7 @@ window.openAddPlaceModal = () => {
     const mapEl = $('#picker-love-map');
     if (mapEl && window.L) {
       pickerMap = window.L.map(mapEl).setView([pickedLat, pickedLng], 13);
-      window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap'
-      }).addTo(pickerMap);
+      attachFreeTileLayer(pickerMap);
 
       const updatePin = (lat, lng) => {
         pickedLat = Number(lat.toFixed(6));
@@ -1956,12 +3249,290 @@ window.openEditSettings = () => {
   };
 };
 
+
+// ---------- Modal de Impresión Física / Guardar PDF por Secciones o Páginas ----------
+window.openPrintModal = () => {
+  const photosHtml = state.recuerdos.length
+    ? state.recuerdos.map((item, idx) => {
+        const meta = getItemMeta('recuerdos', item);
+        const cap = meta.caption || item.title || `Foto #${idx + 1}`;
+        const dt = fmtDate(meta.memory_date || item.created_at, meta.memory_time);
+        return `
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;padding:6px 8px;border-radius:10px;background:rgba(253,246,238,0.06);cursor:pointer;">
+            <input type="checkbox" class="chk-print-photo" data-idx="${idx}" checked />
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📸 ${esc(cap)} <small style="color:var(--gold);">(${dt})</small></span>
+          </label>
+        `;
+      }).join('')
+    : '<div style="font-size:12px;color:var(--ivory-soft);">Aún no hay fotos publicadas.</div>';
+
+  $('#modal').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
+      <div class="modal-box">
+        <div class="micro">Recuerdo en Físico</div>
+        <h3 class="serif" style="font-size:24px;margin:4px 0 8px;">Imprimir diario o guardar PDF 🖨️</h3>
+        <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 12px;">
+          Elige qué páginas o recuerdos quieres llevar a papel. En la ventana de impresión también podrás elegir el número exacto de página (ej. Página 1 o 2).
+        </p>
+
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-sec-cover" type="checkbox" checked />
+            <span>❤️ Portada y contador de nuestra historia</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-sec-letter" type="checkbox" checked />
+            <span>💌 Carta del sobre privado (se imprime abierta)</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-sec-reasons" type="checkbox" checked />
+            <span>✨ Lo que más amo de ti</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-sec-photos" type="checkbox" checked onchange="$$('.chk-print-photo').forEach(c=>c.checked=this.checked)" />
+            <span>📸 Galería de fotos y recuerdos</span>
+          </label>
+          <div style="padding-left:18px;display:flex;flex-direction:column;gap:5px;max-height:130px;overflow-y:auto;">
+            ${photosHtml}
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-sec-places" type="checkbox" checked />
+            <span>📍 Nuestros lugares especiales</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-sec-cartas" type="checkbox" checked />
+            <span>✍️ Cartas y notas compartidas</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-sec-vales" type="checkbox" checked />
+            <span>🎟️ Cuponera de vales de amor</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input id="chk-sec-proposal" type="checkbox" checked />
+            <span>💍 La gran pregunta / Fecha oficial</span>
+          </label>
+        </div>
+
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn-ghost" onclick="closeM()">Cancelar</button>
+          <button type="button" class="btn-gold" onclick="executeCustomPrint()">Imprimir / Guardar PDF 🖨️</button>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+window.executeCustomPrint = () => {
+  const secMap = [
+    ['#sec-print-cover', $('#chk-sec-cover')?.checked],
+    ['#sec-print-letter', $('#chk-sec-letter')?.checked],
+    ['#sec-print-reasons', $('#chk-sec-reasons')?.checked],
+    ['#sec-print-photos', $('#chk-sec-photos')?.checked],
+    ['#sec-print-places', $('#chk-sec-places')?.checked],
+    ['#sec-print-cartas', $('#chk-sec-cartas')?.checked],
+    ['#sec-print-vales', $('#chk-sec-vales')?.checked],
+    ['#sec-print-proposal', $('#chk-sec-proposal')?.checked]
+  ];
+
+  const hiddenPhotoIdxs = [];
+  $$('.chk-print-photo').forEach(chk => {
+    if (!chk.checked) hiddenPhotoIdxs.push(chk.dataset.idx);
+  });
+
+  const wasLetterClosed = !letterOpen;
+  if ($('#chk-sec-letter')?.checked && wasLetterClosed) {
+    letterOpen = true;
+    renderMain();
+  }
+
+  closeM();
+
+  secMap.forEach(([sel, show]) => {
+    const el = $(sel);
+    if (el && !show) el.classList.add('print-hide');
+  });
+  hiddenPhotoIdxs.forEach(idx => {
+    const pEl = $(`#print-photo-item-${idx}`);
+    if (pEl) pEl.classList.add('print-hide');
+  });
+
+  const cleanupPrint = () => {
+    $$('.print-hide').forEach(el => el.classList.remove('print-hide'));
+    if (wasLetterClosed) {
+      letterOpen = false;
+      renderMain();
+    }
+    window.removeEventListener('afterprint', cleanupPrint);
+  };
+
+  window.addEventListener('afterprint', cleanupPrint);
+  setTimeout(() => {
+    window.print();
+  }, 180);
+};
+
 // ============================================================================
-// PANTALLA 4: ASISTENTE DE CONFIGURACIÓN INICIAL (7 PASOS CON MAPA)
+// PANTALLA 4: ASISTENTE DE CONFIGURACIÓN INICIAL (GUARDA Y PUBLICA EN CADA PASO)
 // ============================================================================
 let wizLat = 4.6533;
 let wizLng = -74.0836;
 let wizMarker = null;
+let wizSyncing = false;
+
+function setCloudStatus(text) {
+  const el = $('#wiz-cloud-status');
+  if (el) el.textContent = text;
+}
+
+// Sincroniza en Supabase cada vez que avanzas/retrocedes de pestaña o subes contenido
+async function syncWizardToCloud(statusMsg = '☁️ Guardando en la nube...') {
+  saveDraftLocal();
+  if (!sb) return;
+  setCloudStatus(statusMsg);
+
+  // 1. Subir canción si se eligió archivo nuevo
+  if (D.songFile) {
+    setCloudStatus('☁️ Subiendo canción de fondo...');
+    D.songUrl = await DB.up('audio', D.songFile);
+    D.songFile = null;
+    saveDraftLocal();
+  }
+
+  // 2. Sincronizar textos/metadatos de fotos ya subidas
+  for (const p of (D.photos || [])) {
+    if (p.id && p.url) {
+      await DB.upd('recuerdos', p.id, {
+        caption: p.caption || 'Nuestro recuerdo ❤️',
+        title: p.caption || 'Nuestro recuerdo ❤️',
+        memory_date: p.date || D.startDate
+      });
+      await saveItemMeta('recuerdos', p.id, {
+        created_by: 'sebastian',
+        memory_date: p.date || D.startDate,
+        memory_time: p.time || '',
+        caption: p.caption || 'Nuestro recuerdo ❤️',
+        lat: p.lat ?? null,
+        lng: p.lng ?? null
+      });
+    }
+  }
+
+  // 3. Guardar progreso general en app_config (aún con is_configured: false hasta el paso final)
+  await DB.setCfg({
+    is_configured: Boolean(C?.is_configured),
+    pin_hint: D.pinHint,
+    data: {
+      ...(C?.data || {}),
+      his: D.his,
+      her: D.her,
+      startDate: D.startDate,
+      songTitle: D.songTitle,
+      songUrl: D.songUrl || '',
+      letter: D.letter,
+      loveReasons: D.loveReasons,
+      question: D.question,
+      yesText: D.yesText,
+      draftStep: step,
+      meta: C?.data?.meta || {}
+    }
+  });
+
+  setCloudStatus('✅ Progreso guardado en Supabase');
+}
+
+// Sube cada foto inmediatamente al seleccionarla (extrae EXIF Fecha, Hora y GPS del iPhone)
+window.handleWizardPhotoFiles = async (fileList) => {
+  const files = [...(fileList || [])];
+  if (!files.length) return;
+
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    setCloudStatus(`📸 Analizando EXIF y subiendo foto ${i + 1}/${files.length}...`);
+    try {
+      const exif = await extractPhotoMetadata(f);
+      const url = await DB.up('fotos', f);
+      const pDate = exif.date || D.startDate;
+      const pTime = exif.time || '';
+      const defaultCap = '';
+
+      const savedRec = await DB.add('recuerdos', {
+        url,
+        caption: defaultCap || 'Nuestro recuerdo ❤️',
+        title: defaultCap || 'Nuestro recuerdo ❤️',
+        memory_date: pDate,
+        memory_time: pTime,
+        lat: exif.lat,
+        lng: exif.lng,
+        created_by: 'sebastian'
+      });
+
+      D.photos = D.photos || [];
+      D.photos.push({
+        id: savedRec.id,
+        url,
+        date: pDate,
+        time: pTime,
+        lat: exif.lat,
+        lng: exif.lng,
+        caption: defaultCap,
+        mapped: false
+      });
+      saveDraftLocal();
+      renderWizard();
+      const gpsTag = (exif.lat !== null) ? ' + GPS 📍' : '';
+      toast(`Foto ${i + 1} guardada (${pDate}${pTime ? ' ' + pTime : ''}${gpsTag}) ✅`);
+    } catch (err) {
+      toast('Error subiendo foto: ' + err.message, true);
+    }
+  }
+  setCloudStatus('✅ Fotos guardadas en Supabase');
+};
+
+// Convierte el GPS EXIF de una foto subida directamente en un pin del mapa
+window.pinPhotoToWizardMap = async (idx) => {
+  const p = D.photos?.[idx];
+  if (!p || p.lat === null || p.lng === null) return;
+  try {
+    const title = (p.caption || `Recuerdo ${fmtDate(p.date)}`).slice(0, 50);
+    const savedPl = await DB.add('lugares', {
+      title,
+      description: p.caption || 'Momento capturado en este lugar ❤️',
+      maps_url: `https://www.google.com/maps?q=${p.lat},${p.lng}`,
+      lat: p.lat,
+      lng: p.lng,
+      click_message: p.caption || 'Un recuerdo inolvidable juntos ❤️',
+      memory_date: p.date || D.startDate,
+      memory_time: p.time || '',
+      created_by: 'sebastian'
+    });
+    p.mapped = true;
+    D.places = D.places || [];
+    D.places.push({
+      id: savedPl.id,
+      title,
+      date: p.date || D.startDate,
+      time: p.time || '',
+      description: p.caption || '',
+      click_message: p.caption || '',
+      lat: p.lat,
+      lng: p.lng
+    });
+    saveDraftLocal();
+    toast('📍 Ubicación de la foto añadida al mapa');
+    renderWizard();
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+
+window.removeWizardPhoto = async (idx) => {
+  const p = D.photos?.[idx];
+  if (!p) return;
+  if (p.id) await DB.del('recuerdos', p.id);
+  D.photos.splice(idx, 1);
+  saveDraftLocal();
+  renderWizard();
+};
 
 function initWizardMap() {
   const el = $('#wiz-love-map');
@@ -1971,9 +3542,7 @@ function initWizardMap() {
     wizardMap = null;
   }
   wizardMap = window.L.map(el).setView([wizLat, wizLng], 12);
-  window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; OpenStreetMap'
-  }).addTo(wizardMap);
+  attachFreeTileLayer(wizardMap);
 
   const setWizPin = (lat, lng) => {
     wizLat = Number(lat.toFixed(6));
@@ -1987,7 +3556,6 @@ function initWizardMap() {
   setWizPin(wizLat, wizLng);
   wizardMap.on('click', (e) => setWizPin(e.latlng.lat, e.latlng.lng));
 
-  // Dibujar pines ya añadidos en el wizard
   (D.places || []).forEach(pl => {
     if (pl.lat && pl.lng) {
       window.L.marker([pl.lat, pl.lng], { icon: createPinIcon(false) })
@@ -1997,7 +3565,7 @@ function initWizardMap() {
   });
 }
 
-window.addWizardPlace = () => {
+window.addWizardPlace = async () => {
   const title = ($('#wiz-place-title')?.value || '').trim();
   const date = $('#wiz-place-date')?.value || D.startDate;
   const description = ($('#wiz-place-desc')?.value || '').trim();
@@ -2006,10 +3574,34 @@ window.addWizardPlace = () => {
     toast('Escribe el nombre del lugar primero 📍', true);
     return;
   }
-  D.places = D.places || [];
-  D.places.push({ title, date, description, click_message, lat: wizLat, lng: wizLng });
-  saveDraft();
-  toast('Punto añadido al mapa 📍✨');
+  try {
+    setCloudStatus('☁️ Guardando punto en el mapa...');
+    const savedPl = await DB.add('lugares', {
+      title,
+      description,
+      maps_url: `https://www.google.com/maps?q=${wizLat},${wizLng}`,
+      lat: wizLat,
+      lng: wizLng,
+      click_message,
+      memory_date: date,
+      created_by: 'sebastian'
+    });
+    D.places = D.places || [];
+    D.places.push({ id: savedPl.id, title, date, description, click_message, lat: wizLat, lng: wizLng });
+    saveDraftLocal();
+    toast('Punto guardado en la nube 📍✨');
+    renderWizard();
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+
+window.removeWizardPlace = async (idx) => {
+  const pl = D.places?.[idx];
+  if (!pl) return;
+  if (pl.id) await DB.del('lugares', pl.id);
+  D.places.splice(idx, 1);
+  saveDraftLocal();
   renderWizard();
 };
 
@@ -2038,26 +3630,52 @@ function renderWizard() {
     `;
   } else if (step === 2) {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">3. Fotos con fecha y descripción 📸</h2>
+      <h2 class="serif" style="font-size:26px;margin:0 0 8px;">3. Fotos con fecha, hora y ubicación 📸</h2>
       <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
-        Se comprimen automáticamente para subir rápido desde iPhone o PC.
+        Cada foto se sube y guarda <b>al instante</b> en la nube.<br>
+        📱 <b>En iPhone:</b> al elegir fotos, toca <b>"Opciones"</b> abajo y activa <b>"Ubicación"</b> para leer GPS, fecha y hora automáticamente.
       </p>
       <input id="w-photo-files" class="inp" type="file" accept="image/*" multiple />
       <div id="w-photo-list">
-        ${(D.photos || []).map((p, i) => `
-          <div class="mimo-card" style="padding:12px;margin-bottom:10px;">
-            <div style="font-size:12px;color:var(--gold);margin-bottom:6px;">Foto #${i + 1} ${p.file ? `(${esc(p.file.name)})` : ''}</div>
-            <input class="inp" type="date" value="${esc(p.date || D.startDate)}" onchange="D.photos[${i}].date=this.value;saveDraft();" />
-            <input class="inp" placeholder="Descripción o recuerdo de esta foto..." value="${esc(p.caption || '')}" oninput="D.photos[${i}].caption=this.value;saveDraft();" />
-          </div>
-        `).join('')}
+        ${(D.photos || []).map((p, i) => {
+          const hasGps = p.lat !== null && p.lng !== null && !isNaN(parseFloat(p.lat));
+          return `
+            <div class="mimo-card by-sebastian" style="padding:12px;margin-bottom:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+                <span style="font-size:12px;color:var(--gold);font-weight:700;">✅ Foto #${i + 1} guardada</span>
+                <button type="button" class="btn-ghost" style="padding:3px 9px;font-size:10px;" onclick="removeWizardPhoto(${i})">Eliminar</button>
+              </div>
+              ${p.url ? `<img src="${esc(p.url)}" style="width:100%;max-height:180px;object-fit:cover;border-radius:12px;margin-bottom:8px;" />` : ''}
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div>
+                  <label class="lbl">Fecha</label>
+                  <input class="inp" type="date" value="${esc(p.date || D.startDate)}" onchange="D.photos[${i}].date=this.value;saveDraftLocal();" />
+                </div>
+                <div>
+                  <label class="lbl">Hora</label>
+                  <input class="inp" type="time" value="${esc(p.time || '')}" onchange="D.photos[${i}].time=this.value;saveDraftLocal();" />
+                </div>
+              </div>
+              ${hasGps ? `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+                  <span style="font-size:11px;color:var(--gold);">📍 GPS: ${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}</span>
+                  ${p.mapped
+                    ? `<span style="font-size:11px;color:#86efac;font-weight:700;">✓ Añadida al mapa</span>`
+                    : `<button type="button" class="gps-pill" onclick="pinPhotoToWizardMap(${i})">+ Marcar en el mapa 📍</button>`
+                  }
+                </div>
+              ` : `<div style="font-size:11px;color:var(--ivory-soft);margin-bottom:6px;">ℹ️ Sin coordenadas GPS en esta foto</div>`}
+              <input class="inp" placeholder="Descripción o recuerdo de esta foto..." value="${esc(p.caption || '')}" oninput="D.photos[${i}].caption=this.value;saveDraftLocal();" />
+            </div>
+          `;
+        }).join('')}
       </div>
     `;
   } else if (step === 3) {
     bodyHtml = `
       <h2 class="serif" style="font-size:26px;margin:0 0 8px;">4. Lugares en el mapa 📍</h2>
       <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
-        Toca el mapa para ubicar el punto, escribe qué pasó allí y el mensaje secreto al darle clic.
+        Toca el mapa para ubicar el punto, escribe qué pasó allí y el mensaje secreto al darle clic. Cada punto se guarda al instante.
       </p>
       <div id="wiz-love-map" class="picker-map-box"></div>
       <div id="wiz-coords-lbl" style="font-size:11px;color:var(--gold);margin-bottom:8px;">📍 ${wizLat}, ${wizLng}</div>
@@ -2074,9 +3692,9 @@ function renderWizard() {
         <div class="mimo-card by-sebastian" style="padding:10px 12px;margin-bottom:8px;font-size:12px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <strong>📍 ${esc(pl.title)}</strong>
-            <button type="button" class="btn-ghost" style="padding:3px 8px;font-size:10px;" onclick="D.places.splice(${idx},1);saveDraft();renderWizard();">Quitar</button>
+            <button type="button" class="btn-ghost" style="padding:3px 8px;font-size:10px;" onclick="removeWizardPlace(${idx})">Quitar</button>
           </div>
-          <div style="color:var(--gold);font-size:11px;">📅 ${fmtDate(pl.date)}</div>
+          <div style="color:var(--gold);font-size:11px;">📅 ${fmtDate(pl.date, pl.time)}</div>
           <div style="margin-top:3px;">${esc(pl.description)}</div>
           ${pl.click_message ? `<div style="font-style:italic;color:#fbcfe8;margin-top:3px;">💌 “${esc(pl.click_message)}”</div>` : ''}
         </div>
@@ -2087,10 +3705,11 @@ function renderWizard() {
       <h2 class="serif" style="font-size:26px;margin:0 0 12px;">5. Canción de fondo ♪</h2>
       <label class="lbl">Título de la canción</label>
       <input id="w-song-title" class="inp" value="${esc(D.songTitle)}" />
-      <label class="lbl">Sube un archivo MP3 / M4A (hasta 15 MB)</label>
+      <label class="lbl">Sube un archivo MP3 / M4A (se guarda al pasar de paso)</label>
       <input id="w-song-file" class="inp" type="file" accept="audio/*" />
       <label class="lbl">O pega el enlace directo al archivo .mp3</label>
       <input id="w-song-url" class="inp" placeholder="https://.../cancion.mp3" value="${esc(D.songUrl)}" />
+      ${D.songUrl ? `<div style="font-size:12px;color:#86efac;">✅ Canción cargada en la nube</div>` : ''}
     `;
   } else if (step === 5) {
     bodyHtml = `
@@ -2099,12 +3718,12 @@ function renderWizard() {
       <div id="w-vales-list">
         ${(D.vales || []).map((v, i) => `
           <div class="mimo-card" style="padding:12px;margin-bottom:8px;">
-            <input class="inp" value="${esc(v.title)}" oninput="D.vales[${i}].title=this.value;saveDraft();" />
-            <input class="inp" value="${esc(v.description)}" oninput="D.vales[${i}].description=this.value;saveDraft();" />
+            <input class="inp" value="${esc(v.title)}" oninput="D.vales[${i}].title=this.value;saveDraftLocal();" />
+            <input class="inp" value="${esc(v.description)}" oninput="D.vales[${i}].description=this.value;saveDraftLocal();" />
           </div>
         `).join('')}
       </div>
-      <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:''});saveDraft();renderWizard();">+ Añadir otro vale</button>
+      <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:''});saveDraftLocal();renderWizard();">+ Añadir otro vale</button>
     `;
   } else if (step === 6) {
     bodyHtml = `
@@ -2122,9 +3741,12 @@ function renderWizard() {
   $('#root').innerHTML = `
     <div class="wrap">
       <div class="mimo-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <span class="micro">Configuración Inicial</span>
           <span style="font-size:12px;color:var(--gold);">Paso ${step + 1} de ${totalSteps}</span>
+        </div>
+        <div id="wiz-cloud-status" style="font-size:11px;color:#86efac;margin-bottom:8px;">
+          ☁️ Autoguardado activo en cada paso
         </div>
         <div style="height:5px;background:rgba(253,246,238,0.15);border-radius:99px;overflow:hidden;margin-bottom:18px;">
           <div style="height:100%;width:${pct}%;background:var(--gold);transition:width 0.3s ease;"></div>
@@ -2133,9 +3755,9 @@ function renderWizard() {
         ${bodyHtml}
 
         <div style="display:flex;justify-content:space-between;gap:10px;margin-top:18px;">
-          ${step > 0 ? `<button type="button" class="btn-ghost" onclick="wizardNav(-1)">← Atrás</button>` : `<span></span>`}
+          ${step > 0 ? `<button id="btn-wiz-prev" type="button" class="btn-ghost" onclick="wizardNav(-1)">← Atrás</button>` : `<span></span>`}
           ${step < totalSteps - 1
-            ? `<button type="button" class="btn-ivory" onclick="wizardNav(1)">Siguiente →</button>`
+            ? `<button id="btn-wiz-next" type="button" class="btn-ivory" onclick="wizardNav(1)">Guardar y Siguiente →</button>`
             : `<button id="btn-final-publish" type="button" class="btn-ivory" onclick="publishApp()">Finalizar y Publicar ✨</button>`
           }
         </div>
@@ -2144,11 +3766,7 @@ function renderWizard() {
   `;
 
   if (step === 2 && $('#w-photo-files')) {
-    $('#w-photo-files').onchange = (e) => {
-      const files = [...e.target.files];
-      files.forEach(f => D.photos.push({ file: f, url: '', date: D.startDate, caption: '' }));
-      renderWizard();
-    };
+    $('#w-photo-files').onchange = (e) => handleWizardPhotoFiles(e.target.files);
   }
   if (step === 3) {
     setTimeout(initWizardMap, 50);
@@ -2177,13 +3795,28 @@ function captureWizardStep() {
     D.question = ($('#w-question')?.value || '¿Quieres ser mi novia?').trim();
     D.pinHint = ($('#w-hint')?.value || '').trim();
   }
-  saveDraft();
+  saveDraftLocal();
 }
 
-window.wizardNav = (dir) => {
+window.wizardNav = async (dir) => {
+  if (wizSyncing) return;
+  wizSyncing = true;
   captureWizardStep();
-  step = Math.max(0, Math.min(6, step + dir));
-  renderWizard();
+
+  const nextBtn = $('#btn-wiz-next');
+  const prevBtn = $('#btn-wiz-prev');
+  if (nextBtn) { nextBtn.disabled = true; nextBtn.textContent = 'Guardando...'; }
+  if (prevBtn) prevBtn.disabled = true;
+
+  try {
+    step = Math.max(0, Math.min(6, step + dir));
+    await syncWizardToCloud('☁️ Guardando paso en Supabase...');
+  } catch (err) {
+    toast('Aviso al guardar paso: ' + err.message, true);
+  } finally {
+    wizSyncing = false;
+    renderWizard();
+  }
 };
 
 window.publishApp = async () => {
@@ -2202,65 +3835,25 @@ window.publishApp = async () => {
   if (btn) { btn.disabled = true; btn.textContent = 'Publicando...'; }
 
   try {
-    // 1. Subir canción si seleccionó archivo
-    let finalSongUrl = D.songUrl || '';
-    if (D.songFile) {
-      if (prog) prog.textContent = '1/5 Subiendo canción de fondo... ♪';
-      finalSongUrl = await DB.up('audio', D.songFile);
-    }
+    if (prog) prog.textContent = '1/3 Sincronizando fotos y lugares... 📸📍';
+    await syncWizardToCloud('☁️ Sincronizando...');
 
-    // 2. Subir fotos y guardar en recuerdos (con auto-adaptación de columnas)
-    if (prog) prog.textContent = `2/5 Guardando ${D.photos.length} fotos en la nube... 📸`;
-    for (const p of D.photos) {
-      let url = p.url;
-      if (p.file) {
-        url = await DB.up('fotos', p.file);
-        p.url = url;
-        p.file = null;
-      }
-      if (url) {
-        await DB.add('recuerdos', {
-          url,
-          caption: p.caption || 'Nuestro recuerdo ❤️',
-          title: p.caption || 'Nuestro recuerdo ❤️',
-          memory_date: p.date || D.startDate,
-          created_by: 'sebastian'
-        });
+    if (prog) prog.textContent = '2/3 Guardando cuponera de vales... 🎟️';
+    const existingVales = await DB.list('vales');
+    if (existingVales.length === 0) {
+      for (const v of (D.vales || [])) {
+        if (v.title && v.title.trim()) {
+          await DB.add('vales', {
+            title: v.title.trim(),
+            description: (v.description || '').trim(),
+            redeemed: false,
+            created_by: 'sebastian'
+          });
+        }
       }
     }
 
-    // 3. Guardar lugares en el mapa
-    if (prog) prog.textContent = `3/5 Guardando ${(D.places || []).length} puntos del mapa... 📍`;
-    for (const pl of (D.places || [])) {
-      if (pl.title && pl.title.trim()) {
-        await DB.add('lugares', {
-          title: pl.title.trim(),
-          description: (pl.description || '').trim(),
-          maps_url: `https://www.google.com/maps?q=${pl.lat},${pl.lng}`,
-          lat: pl.lat,
-          lng: pl.lng,
-          click_message: (pl.click_message || '').trim(),
-          memory_date: pl.date || D.startDate,
-          created_by: 'sebastian'
-        });
-      }
-    }
-
-    // 4. Guardar vales iniciales
-    if (prog) prog.textContent = '4/5 Guardando cuponera de vales... 🎟️';
-    for (const v of (D.vales || [])) {
-      if (v.title && v.title.trim()) {
-        await DB.add('vales', {
-          title: v.title.trim(),
-          description: (v.description || '').trim(),
-          redeemed: false,
-          created_by: 'sebastian'
-        });
-      }
-    }
-
-    // 5. Sellar app_config con upsert
-    if (prog) prog.textContent = '5/5 Sellando app con tu clave secreta... 🔒';
+    if (prog) prog.textContent = '3/3 Sellando app con tu clave secreta... 🔒';
     const hashed = await hashPin(rawPin);
     await DB.setCfg({
       is_configured: true,
@@ -2272,7 +3865,7 @@ window.publishApp = async () => {
         her: D.her,
         startDate: D.startDate,
         songTitle: D.songTitle,
-        songUrl: finalSongUrl,
+        songUrl: D.songUrl || '',
         letter: D.letter,
         loveReasons: D.loveReasons,
         question: D.question,
@@ -2299,7 +3892,7 @@ window.publishApp = async () => {
 };
 
 // ============================================================================
-// ARRANQUE DE LA APLICACIÓN
+// ARRANQUE DE LA APLICACIÓN (RECUPERA BORRADOR DE SUPABASE SI NO ESTÁ SELLADA)
 // ============================================================================
 (async function boot() {
   injectAssets();
@@ -2316,20 +3909,65 @@ window.publishApp = async () => {
 
   try {
     C = await DB.cfg();
+    const [rec, lug, val, car] = await Promise.all([
+      DB.list('recuerdos'),
+      DB.list('lugares'),
+      DB.list('vales'),
+      DB.list('cartas')
+    ]);
+    state.recuerdos = rec;
+    state.lugares = lug;
+    state.vales = val;
+    state.cartas = car;
+
     if (C && C.is_configured) {
-      const [rec, lug, val, car] = await Promise.all([
-        DB.list('recuerdos'),
-        DB.list('lugares'),
-        DB.list('vales'),
-        DB.list('cartas')
-      ]);
-      state.recuerdos = rec;
-      state.lugares = lug;
-      state.vales = val;
-      state.cartas = car;
       subscribeRealtime();
       renderLockScreen();
     } else {
+      // Recuperar borrador guardado en Supabase para que nunca tengas que volver a llenar nada
+      if (C && C.data) {
+        D.his = C.data.his || D.his;
+        D.her = C.data.her || D.her;
+        D.startDate = C.data.startDate || D.startDate;
+        D.songTitle = C.data.songTitle || D.songTitle;
+        D.songUrl = C.data.songUrl || D.songUrl;
+        D.letter = C.data.letter || D.letter;
+        if (Array.isArray(C.data.loveReasons) && C.data.loveReasons.length) D.loveReasons = C.data.loveReasons;
+        D.question = C.data.question || D.question;
+        D.pinHint = C.pin_hint || D.pinHint;
+        if (typeof C.data.draftStep === 'number') step = C.data.draftStep;
+      }
+      if (rec.length > 0) {
+        D.photos = rec.map(r => {
+          const m = getItemMeta('recuerdos', r);
+          return {
+            id: r.id,
+            url: r.url || r.image_url || '',
+            date: m.memory_date || D.startDate,
+            time: m.memory_time || '',
+            lat: m.lat ?? null,
+            lng: m.lng ?? null,
+            caption: m.caption || r.title || '',
+            mapped: false
+          };
+        });
+      }
+      if (lug.length > 0) {
+        D.places = lug.map(l => {
+          const m = getItemMeta('lugares', l);
+          return {
+            id: l.id,
+            title: l.title || '',
+            date: m.memory_date || D.startDate,
+            time: m.memory_time || '',
+            description: m.description || l.description || '',
+            click_message: m.click_message || '',
+            lat: m.lat ?? null,
+            lng: m.lng ?? null
+          };
+        });
+      }
+      saveDraftLocal();
       renderWizard();
     }
   } catch (e) {
