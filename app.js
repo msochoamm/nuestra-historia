@@ -3413,7 +3413,7 @@ window.openPointsModal = () => {
               { pts: 150, label: '💕 Cita especial', reason: 'Por una cita hermosa juntos 💕' },
               { pts: 250, label: '👑 Bono novia top', reason: 'Bono VIP por ser la mejor novia del mundo 👑❤️' }
             ].map(p => `
-              <button type="button" class="btn-ghost" style="justify-content:space-between;padding:8px 10px;border-radius:14px;font-size:11.5px;border-color:rgba(229,181,103,0.32);" onclick="quickAddLovePoints(${p.pts}, '${p.reason.replace(/'/g, "\'")}', event)">
+              <button type="button" class="btn-ghost" style="justify-content:space-between;padding:8px 10px;border-radius:14px;font-size:11.5px;border-color:rgba(229,181,103,0.32);" onclick="quickAddLovePoints(${p.pts}, '${p.reason.replace(/'/g, "\\'")}', event)">
                 <span>${p.label}</span>
                 <strong style="color:var(--gold);">+${p.pts}</strong>
               </button>
@@ -3430,7 +3430,7 @@ window.openPointsModal = () => {
               { pts: 400, label: '😈 Noche de pasión', reason: 'Por una noche inolvidable de pasión juntos 😈❤️‍🔥' },
               { pts: 500, label: '🎁 Cumplir fantasía', reason: 'Por cumplirnos un antojo o fantasía juntos 🎁🔥' }
             ].map(p => `
-              <button type="button" class="btn-ghost" style="justify-content:space-between;padding:8px 10px;border-radius:14px;font-size:11.5px;background:rgba(159,18,57,0.22);border-color:rgba(251,113,133,0.45);" onclick="quickAddLovePoints(${p.pts}, '${p.reason.replace(/'/g, "\'")}', event)">
+              <button type="button" class="btn-ghost" style="justify-content:space-between;padding:8px 10px;border-radius:14px;font-size:11.5px;background:rgba(159,18,57,0.22);border-color:rgba(251,113,133,0.45);" onclick="quickAddLovePoints(${p.pts}, '${p.reason.replace(/'/g, "\\'")}', event)">
                 <span>${p.label}</span>
                 <strong style="color:#fda4af;">+${p.pts}</strong>
               </button>
@@ -3662,6 +3662,8 @@ window.openAddPhotoModal = () => {
     </div>
   `;
 
+  bindAllAutoGrow($('#modal'));
+
   $('#new-photo-file').onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -3892,6 +3894,8 @@ window.openAddPlaceModal = () => {
     </div>
   `;
 
+  bindAllAutoGrow($('#modal'));
+
   setTimeout(() => {
     const mapEl = $('#picker-love-map');
     if (mapEl && window.L) {
@@ -4036,6 +4040,9 @@ window.openAddValeModal = () => {
       </div>
     </div>
   `;
+
+  bindAllAutoGrow($('#modal'));
+
   $('#add-vale-form').onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('#btn-save-vale');
@@ -4088,6 +4095,9 @@ window.openAddCartaModal = () => {
       </div>
     </div>
   `;
+
+  bindAllAutoGrow($('#modal'));
+
   $('#add-carta-form').onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('#btn-save-carta');
@@ -4164,6 +4174,9 @@ window.openEditSettings = () => {
       </div>
     </div>
   `;
+
+  bindAllAutoGrow($('#modal'));
+
   $('#edit-cfg-form').onsubmit = async (e) => {
     e.preventDefault();
     const pinVal = $('#edit-pin-check').value.trim();
@@ -4582,53 +4595,52 @@ function renderWizard() {
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div>
                 <label class="lbl">Fecha</label>
-                <input class="inp" type="date" value="${esc(p.date || D.startDate)}" onchange="D.photos[${i}].date=this.value;saveDraftLocal()" />
+                <input class="inp w-pdate" data-i="${i}" type="date" value="${esc(p.date || D.startDate)}" />
               </div>
               <div>
                 <label class="lbl">Hora</label>
-                <input class="inp" type="time" value="${esc(p.time || '')}" onchange="D.photos[${i}].time=this.value;saveDraftLocal()" />
+                <input class="inp w-ptime" data-i="${i}" type="time" value="${esc(p.time || '')}" />
               </div>
             </div>
-            ${(p.lat !== null && p.lat !== undefined && !p.mapped) ? `
-              <button type="button" class="btn-ghost" style="width:100%;font-size:11px;padding:7px 10px;margin-bottom:8px;border-color:rgba(229,181,103,0.5);color:var(--gold);" onclick="pinPhotoToWizardMap(${i})">
-                📍 Añadir también esta ubicación GPS al mapa
-              </button>
-            ` : (p.mapped ? `<div style="font-size:11px;color:#86efac;margin-bottom:8px;">✅ Ubicación marcada en el mapa</div>` : '')}
-            <textarea class="txt" data-minh="68" style="min-height:68px !important;margin-bottom:0;" placeholder="Descripción o dedicatoria de esta foto..."
-              oninput="autoGrowTxt(this);D.photos[${i}].caption=this.value;saveDraftLocal()">${esc(p.caption || '')}</textarea>
+            <label class="lbl">Descripción de esta foto</label>
+            <textarea class="txt w-pcap" data-i="${i}" placeholder="Cuenta qué vivieron ese día...">${esc(p.caption)}</textarea>
+            ${(p.lat !== null && p.lat !== undefined) ? `
+              <div style="margin-top:4px;">
+                ${p.mapped
+                  ? `<span style="font-size:11px;color:#86efac;font-weight:700;">✅ Ya marcada en el mapa</span>`
+                  : `<button type="button" class="btn-ghost" style="padding:6px 12px;font-size:11px;" onclick="pinPhotoToWizardMap(${i})">📍 Añadir también al mapa</button>`
+                }
+              </div>
+            ` : ''}
           </div>
         `).join('')}
       </div>
     `;
   } else if (step === 3) {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 8px;">4. Mapa de lugares especiales 📍</h2>
-      <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
-        Toca el mapa para ubicar el sitio, escribe qué pasó allí y el mensaje secreto que verá al darle clic al pin.
+      <h2 class="serif" style="font-size:26px;margin:0 0 8px;">4. Mapa de nuestros lugares 📍</h2>
+      <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 8px;">
+        Toca cualquier parte del mapa para marcar un lugar especial y escribe el mensaje que saldrá cuando ella lo toque.
       </p>
       <div id="wiz-love-map" class="picker-map-box"></div>
-      <div style="font-size:11px;color:var(--gold);margin-bottom:8px;" id="wiz-coords-lbl">📍 ${wizLat}, ${wizLng}</div>
+      <div id="wiz-coords-lbl" style="font-size:11px;color:var(--gold);margin-bottom:8px;">📍 ${wizLat}, ${wizLng}</div>
 
-      <label class="lbl">Nombre del sitio</label>
-      <input id="wiz-place-title" class="inp" placeholder="Ej: El café donde nos vimos por primera vez" />
-      <label class="lbl">Fecha</label>
+      <input id="wiz-place-title" class="inp" placeholder="Nombre del lugar (Ej: Café donde nos vimos)" />
       <input id="wiz-place-date" class="inp" type="date" value="${esc(D.startDate)}" />
-      <label class="lbl">¿Qué sucedió en ese lugar?</label>
-      <textarea id="wiz-place-desc" class="txt" style="min-height:64px;" placeholder="Describe lo que pasó ese día..."></textarea>
-      <label class="lbl">💌 Mensaje al darle clic en el mapa</label>
-      <textarea id="wiz-place-msg" class="txt" style="min-height:64px;" placeholder="Mensaje romántico que aparecerá al tocar el pin..."></textarea>
-
-      <button type="button" class="btn-ivory" style="width:100%;margin-bottom:14px;" onclick="addWizardPlace()">+ Guardar este punto en el mapa 📍</button>
+      <textarea id="wiz-place-desc" class="txt" style="min-height:60px;" placeholder="¿Qué sucedió en este lugar?"></textarea>
+      <textarea id="wiz-place-msg" class="txt" style="min-height:60px;" placeholder="💌 Mensaje secreto al darle clic en el mapa..."></textarea>
+      <button type="button" class="btn-gold" style="width:100%;justify-content:center;margin-bottom:12px;" onclick="addWizardPlace()">
+        + Guardar este punto en el mapa 📍
+      </button>
 
       ${(D.places || []).map((pl, idx) => `
-        <div class="mimo-card by-sebastian" style="padding:12px 14px;margin-bottom:8px;">
+        <div class="mimo-card by-sebastian" style="padding:10px 14px;margin-bottom:8px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <strong>📍 ${esc(pl.title)}</strong>
-            <button type="button" class="btn-ghost" style="padding:3px 9px;font-size:11px;" onclick="removeWizardPlace(${idx})">✕</button>
+            <button type="button" class="btn-ghost" style="padding:3px 8px;font-size:11px;" onclick="removeWizardPlace(${idx})">✕</button>
           </div>
-          <div style="font-size:11px;color:var(--gold);margin:3px 0;">📅 ${fmtDate(pl.date, pl.time)}</div>
-          <div style="font-size:12px;color:var(--ivory-soft);">${esc(pl.description)}</div>
-          ${pl.click_message ? `<div style="font-size:12px;color:var(--gold);margin-top:4px;font-style:italic;">💌 “${esc(pl.click_message)}”</div>` : ''}
+          <div style="font-size:11px;color:var(--gold);">${fmtDate(pl.date, pl.time)}</div>
+          ${pl.click_message ? `<div style="font-size:12px;font-style:italic;margin-top:4px;">“${esc(pl.click_message)}”</div>` : ''}
         </div>
       `).join('')}
     `;
@@ -4637,167 +4649,159 @@ function renderWizard() {
       <h2 class="serif" style="font-size:26px;margin:0 0 12px;">5. Canción de fondo ♪</h2>
       <label class="lbl">Título de la canción</label>
       <input id="w-song-title" class="inp" value="${esc(D.songTitle)}" />
-      <label class="lbl">Sube tu archivo MP3 / M4A</label>
+      <label class="lbl">Sube un archivo MP3 desde tu celular o PC (se guarda en la nube)</label>
       <input id="w-song-file" class="inp" type="file" accept="audio/*" />
       <label class="lbl">O pega un enlace directo MP3</label>
-      <input id="w-song-url" class="inp" value="${esc(D.songUrl || '')}" placeholder="https://..." />
-      ${D.songUrl ? `<div style="font-size:12px;color:#86efac;">✅ Canción ya subida en la nube</div>` : ''}
+      <input id="w-song-url" class="inp" value="${esc(D.songUrl)}" placeholder="https://..." />
+      ${D.songUrl ? `<div style="font-size:12px;color:#86efac;">✅ Audio cargado listo para sonar</div>` : ''}
     `;
   } else if (step === 5) {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">6. Cuponera de vales de amor 🎟️</h2>
-      <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
-        El <b>Título</b> será el mensaje secreto que se revela cuando ella canjee el vale con sus puntos (arranca con ⭐ 1.000 pts).
-      </p>
+      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">6. Cuponera de vales iniciales 🎟️</h2>
       ${(D.vales || []).map((v, i) => `
-        <div class="mimo-card" style="padding:12px;margin-bottom:10px;">
-          <div style="display:grid;grid-template-columns:1fr 100px;gap:8px;">
-            <div>
-              <label class="lbl">🔒 Título secreto del vale #${i + 1}</label>
-              <textarea class="txt" data-minh="44" style="min-height:44px !important;" rows="1" placeholder="Ej: Vale por cena romántica"
-                oninput="autoGrowTxt(this);D.vales[${i}].title=this.value;saveDraftLocal()">${esc(v.title)}</textarea>
-            </div>
-            <div>
-              <label class="lbl">Puntos ⭐</label>
-              <input class="inp" type="number" min="0" step="10" value="${Number(v.points_cost ?? 100)}"
-                oninput="D.vales[${i}].points_cost=parseInt(this.value,10)||0;saveDraftLocal()" />
-            </div>
+        <div class="mimo-card by-sebastian" style="padding:12px;margin-bottom:10px;">
+          <div style="display:grid;grid-template-columns:1fr 95px;gap:6px;">
+            <textarea class="txt w-vtitle" data-i="${i}" data-minh="44" style="min-height:44px !important;" rows="1" placeholder="🔒 Título secreto (se revela al canjear)">${esc(v.title)}</textarea>
+            <input class="inp w-vpts" data-i="${i}" type="number" min="0" step="10" value="${Number(v.points_cost ?? 100)}" placeholder="Pts" title="Costo en puntos" />
           </div>
-          <label class="lbl">Pista o mensaje visible antes de canjear</label>
-          <textarea class="txt" data-minh="52" style="min-height:52px !important;margin-bottom:6px;"
-            oninput="autoGrowTxt(this);D.vales[${i}].description=this.value;saveDraftLocal()">${esc(v.description)}</textarea>
-          <label class="lbl">Detalle extra al desbloquear (opcional)</label>
-          <textarea class="txt" data-minh="48" style="min-height:48px !important;margin-bottom:0;" placeholder="Nota extra al desbloquear..."
-            oninput="autoGrowTxt(this);D.vales[${i}].secret_description=this.value;saveDraftLocal()">${esc(v.secret_description || '')}</textarea>
+          <textarea class="txt w-vdesc" data-i="${i}" data-minh="54" style="min-height:54px !important;margin-bottom:0;" placeholder="Pista visible antes de canjear">${esc(v.description)}</textarea>
         </div>
       `).join('')}
-      <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:'',points_cost:100,secret_description:''});saveDraftLocal();renderWizard();">+ Añadir otro vale</button>
+      <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:'',points_cost:100});saveDraftLocal();renderWizard();">+ Añadir otro vale</button>
     `;
   } else {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">7. Pregunta final y clave secreta 🔒</h2>
-      <label class="lbl">La gran pregunta</label>
+      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">7. Pregunta final y Clave Secreta 🔐</h2>
+      <label class="lbl">Gran pregunta al final de la página</label>
       <input id="w-question" class="inp" value="${esc(D.question)}" />
-      <label class="lbl">Texto del botón Sí</label>
-      <input id="w-yes" class="inp" value="${esc(D.yesText)}" />
-      <label class="lbl">Clave secreta para desbloquear la página (por defecto: 0417)</label>
-      <input id="w-pin" class="inp" type="text" value="0417" placeholder="Ej: 0417" required />
-      <label class="lbl">Pista de la clave</label>
-      <input id="w-hint" class="inp" value="${esc(D.pinHint)}" />
+      <label class="lbl">Texto del botón afirmativo</label>
+      <input id="w-yestext" class="inp" value="${esc(D.yesText)}" />
+      <label class="lbl">Clave secreta de 4 dígitos para entrar (por defecto: 0417)</label>
+      <input id="w-pin" class="inp" type="text" inputmode="numeric" maxlength="8" value="0417" required />
+      <label class="lbl">Pista visible en la pantalla de bloqueo</label>
+      <input id="w-pin-hint" class="inp" value="${esc(D.pinHint)}" />
     `;
   }
 
   $('#root').innerHTML = `
-    <div class="wrap">
+    <div class="wrap" style="padding-top:24px;">
       <div class="mimo-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <span class="micro">Configuración Inicial · Paso ${step + 1} de ${totalSteps}</span>
           <span style="font-size:12px;color:var(--gold);font-weight:700;">${pct}%</span>
         </div>
-        <div style="height:5px;background:rgba(253,246,238,0.14);border-radius:99px;overflow:hidden;margin-bottom:10px;">
+        <div id="wiz-cloud-status" style="font-size:11px;color:#86efac;margin-bottom:8px;">☁️ Auto-guardado en Supabase activo</div>
+        <div style="height:5px;background:rgba(253,246,238,0.14);border-radius:99px;overflow:hidden;margin-bottom:18px;">
           <div style="height:100%;width:${pct}%;background:var(--gold);transition:width 0.3s ease;"></div>
         </div>
-        <div id="wiz-cloud-status" style="font-size:11px;color:#86efac;margin-bottom:14px;">☁️ Sincronizado con Supabase</div>
 
         ${bodyHtml}
 
-        <div style="display:flex;justify-content:space-between;gap:10px;margin-top:20px;">
-          ${step > 0 ? `<button type="button" class="btn-ghost" onclick="prevWiz()">← Atrás</button>` : `<span></span>`}
+        <div style="display:flex;justify-content:space-between;gap:10px;margin-top:18px;">
+          ${step > 0 ? `<button type="button" class="btn-ghost" onclick="prevWizardStep()">← Atrás</button>` : `<span></span>`}
           ${step < totalSteps - 1
-            ? `<button type="button" id="btn-wiz-next" class="btn-ivory" onclick="nextWiz()">Guardar y continuar →</button>`
-            : `<button type="button" id="btn-publish" class="btn-gold" onclick="publishApp()">✨ Guardar y publicar página</button>`
+            ? `<button id="btn-wiz-next" type="button" class="btn-ivory" onclick="nextWizardStep()">Guardar y continuar →</button>`
+            : `<button id="btn-publish-all" type="button" class="btn-gold" onclick="publishWizard()">Guardar y publicar página ✨</button>`
           }
         </div>
       </div>
     </div>
   `;
 
-  if (step === 2 && $('#w-photo-files')) {
+  bindAllAutoGrow($('#root'));
+
+  if (step === 2) {
     $('#w-photo-files').onchange = (e) => handleWizardPhotoFiles(e.target.files);
   }
   if (step === 3) {
-    setTimeout(initWizardMap, 50);
+    setTimeout(initWizardMap, 60);
   }
-  bindAllAutoGrow($('#root'));
 }
 
 function captureWizardStep() {
   if (step === 0) {
-    D.his = $('#w-his')?.value.trim() || 'Sebastian';
-    D.her = $('#w-her')?.value.trim() || 'Catalina';
-    D.startDate = $('#w-date')?.value || D.startDate;
+    D.his = $('#w-his').value.trim() || 'Sebastian';
+    D.her = $('#w-her').value.trim() || 'Catalina';
+    D.startDate = $('#w-date').value || new Date().toISOString().slice(0, 10);
   } else if (step === 1) {
-    D.letter = $('#w-letter')?.value.trim() || '';
-    const rawR = $('#w-reasons')?.value || '';
-    D.loveReasons = rawR.split('\n').map(x => x.trim()).filter(Boolean);
+    D.letter = $('#w-letter').value.trim();
+    D.loveReasons = $('#w-reasons').value.split('\n').map(x => x.trim()).filter(Boolean);
+  } else if (step === 2) {
+    $$('.w-pdate').forEach(el => { const i = +el.dataset.i; if (D.photos[i]) D.photos[i].date = el.value; });
+    $$('.w-ptime').forEach(el => { const i = +el.dataset.i; if (D.photos[i]) D.photos[i].time = el.value; });
+    $$('.w-pcap').forEach(el => { const i = +el.dataset.i; if (D.photos[i]) D.photos[i].caption = el.value; });
   } else if (step === 4) {
-    D.songTitle = $('#w-song-title')?.value.trim() || 'Nuestra canción';
-    const urlVal = $('#w-song-url')?.value.trim();
-    if (urlVal) D.songUrl = urlVal;
-    const f = $('#w-song-file')?.files[0];
-    if (f) D.songFile = f;
+    D.songTitle = $('#w-song-title').value.trim() || 'Nuestra canción';
+    D.songUrl = $('#w-song-url').value.trim();
+    const af = $('#w-song-file').files[0];
+    if (af) D.songFile = af;
+  } else if (step === 5) {
+    $$('.w-vtitle').forEach(el => { const i = +el.dataset.i; if (D.vales[i]) D.vales[i].title = el.value; });
+    $$('.w-vpts').forEach(el => { const i = +el.dataset.i; if (D.vales[i]) D.vales[i].points_cost = parseInt(el.value, 10) || 0; });
+    $$('.w-vdesc').forEach(el => { const i = +el.dataset.i; if (D.vales[i]) D.vales[i].description = el.value; });
   } else if (step === 6) {
-    D.question = $('#w-question')?.value.trim() || '¿Quieres ser mi novia?';
-    D.yesText = $('#w-yes')?.value.trim() || 'Sí, acepto ❤️';
-    D.pinHint = $('#w-hint')?.value.trim() || '04 (primer beso) + 17 (primera noche juntos)';
+    D.question = $('#w-question').value.trim() || '¿Quieres ser mi novia?';
+    D.yesText = $('#w-yestext').value.trim() || 'Sí, acepto ❤️';
+    D.pinHint = $('#w-pin-hint').value.trim();
   }
   saveDraftLocal();
 }
 
-window.prevWiz = async () => {
+window.prevWizardStep = async () => {
   captureWizardStep();
   step = Math.max(0, step - 1);
   renderWizard();
 };
 
-window.nextWiz = async () => {
+window.nextWizardStep = async () => {
   if (wizSyncing) return;
   wizSyncing = true;
   const btn = $('#btn-wiz-next');
   if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
   try {
     captureWizardStep();
-    await syncWizardToCloud('☁️ Guardando paso en Supabase...');
+    await syncWizardToCloud('☁️ Sincronizando paso con Supabase...');
     step += 1;
     renderWizard();
   } catch (err) {
     toast(err.message, true);
-    if (btn) { btn.disabled = false; btn.textContent = 'Guardar y continuar →'; }
   } finally {
     wizSyncing = false;
   }
 };
 
-window.publishApp = async () => {
+window.publishWizard = async () => {
   if (isPublishing) return;
   captureWizardStep();
-  const pinRaw = ($('#w-pin')?.value || '0417').trim();
-  if (!pinRaw) {
-    toast('Por favor define una clave secreta para entrar 🔒', true);
+  const rawPin = ($('#w-pin').value || '').trim();
+  if (!rawPin) {
+    toast('Escribe una clave secreta para proteger la página 🔐', true);
     return;
   }
 
   isPublishing = true;
-  const btn = $('#btn-publish');
-  if (btn) { btn.disabled = true; btn.textContent = 'Publicando en Supabase...'; }
+  const btn = $('#btn-publish-all');
+  if (btn) { btn.disabled = true; btn.textContent = 'Publicando en la nube...'; }
 
   try {
-    await syncWizardToCloud('☁️ Subiendo archivos y configurando...');
-    const pinHash = await hashPin(pinRaw);
+    await syncWizardToCloud('☁️ Guardando archivos finales...');
 
-    for (const v of (D.vales || [])) {
-      if (v.title && v.title.trim()) {
-        await DB.add('vales', {
-          title: v.title.trim(),
-          description: v.description.trim(),
-          secret_description: (v.secret_description || '').trim(),
-          points_cost: Number(v.points_cost ?? 100),
-          redeemed: false,
-          created_by: 'sebastian'
-        });
+    const existingVales = await DB.list('vales');
+    if (existingVales.length === 0) {
+      for (const v of (D.vales || [])) {
+        if ((v.title || '').trim()) {
+          await DB.add('vales', {
+            title: v.title.trim(),
+            description: (v.description || '').trim(),
+            points_cost: Number(v.points_cost ?? 100),
+            redeemed: false,
+            created_by: 'sebastian'
+          });
+        }
       }
     }
 
+    const pinHash = await hashPin(rawPin);
     await DB.setCfg({
       is_configured: true,
       access_pin: pinHash,
@@ -4815,44 +4819,89 @@ window.publishApp = async () => {
         loveReasons: D.loveReasons,
         question: D.question,
         yesText: D.yesText,
-        heartbeats: [],
         meta: C?.data?.meta || {}
       }
     });
 
-    localStorage.removeItem('mimo_draft_v4');
     state.recuerdos = await DB.list('recuerdos');
     state.lugares = await DB.list('lugares');
     state.vales = await DB.list('vales');
     state.cartas = await DB.list('cartas');
 
+    localStorage.removeItem('mimo_draft_v4');
+    toast('¡Página publicada y guardada en Supabase! 🎉❤️');
     unlocked = true;
-    if (window.confetti) window.confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
-    toast('¡Página publicada y guardada en Supabase! ❤️✨');
     renderProfileSelector();
   } catch (err) {
-    console.error('Error publicando:', err);
-    toast(err.message || 'Ocurrió un error al publicar. Revisa tu conexión.', true);
-    if (btn) { btn.disabled = false; btn.textContent = '✨ Guardar y publicar página'; }
+    console.error(err);
+    toast(err.message || 'Error al guardar en Supabase', true);
   } finally {
     isPublishing = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Guardar y publicar página ✨'; }
   }
 };
 
-// ---------- Inicialización ----------
-async function init() {
+// ============================================================================
+// ARRANQUE DE LA APLICACIÓN + RECUPERACIÓN AUTOMÁTICA DESDE SUPABASE
+// ============================================================================
+async function boot() {
   injectAssets();
   initPWA();
 
-  C = await DB.cfg();
+  try {
+    C = await DB.cfg();
+  } catch (e) {
+    console.warn('Error cargando config:', e);
+  }
+
   state.recuerdos = await DB.list('recuerdos');
   state.lugares = await DB.list('lugares');
   state.vales = await DB.list('vales');
   state.cartas = await DB.list('cartas');
 
   if (!C?.is_configured && C?.data) {
-    D = { ...D, ...C.data };
+    D.his = C.data.his || D.his;
+    D.her = C.data.her || D.her;
+    D.startDate = C.data.startDate || D.startDate;
+    D.songTitle = C.data.songTitle || D.songTitle;
+    D.songUrl = C.data.songUrl || D.songUrl;
+    D.letter = C.data.letter || D.letter;
+    if (Array.isArray(C.data.loveReasons) && C.data.loveReasons.length) D.loveReasons = C.data.loveReasons;
+    D.question = C.data.question || D.question;
+    D.yesText = C.data.yesText || D.yesText;
     if (typeof C.data.draftStep === 'number') step = C.data.draftStep;
+  }
+
+  if (!C?.is_configured && state.recuerdos.length > 0 && (!D.photos || D.photos.length === 0)) {
+    D.photos = state.recuerdos.map(r => {
+      const m = getItemMeta('recuerdos', r);
+      return {
+        id: r.id,
+        url: r.url || r.image_url || '',
+        caption: m.caption || r.title || '',
+        date: m.memory_date || D.startDate,
+        time: m.memory_time || '',
+        lat: m.lat ?? null,
+        lng: m.lng ?? null,
+        mapped: false
+      };
+    });
+  }
+
+  if (!C?.is_configured && state.lugares.length > 0 && (!D.places || D.places.length === 0)) {
+    D.places = state.lugares.map(l => {
+      const m = getItemMeta('lugares', l);
+      return {
+        id: l.id,
+        title: l.title || '',
+        date: m.memory_date || D.startDate,
+        time: m.memory_time || '',
+        description: m.description || l.description || '',
+        click_message: m.click_message || '',
+        lat: m.lat ?? null,
+        lng: m.lng ?? null
+      };
+    });
   }
 
   subscribeRealtime();
@@ -4864,4 +4913,4 @@ async function init() {
   }
 }
 
-init();
+boot();
