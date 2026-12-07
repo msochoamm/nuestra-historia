@@ -49,8 +49,19 @@ const toast = (m, isErr = false) => {
 window.autoGrowTxt = (el) => {
   if (!el) return;
   el.style.height = 'auto';
-  el.style.height = Math.max(76, el.scrollHeight) + 'px';
+  const minH = parseInt(el.dataset.minh || el.style.minHeight || '76', 10) || 76;
+  el.style.height = Math.max(minH, el.scrollHeight + 4) + 'px';
 };
+
+function bindAllAutoGrow(scope = document) {
+  scope.querySelectorAll('textarea.txt').forEach(el => {
+    if (!el.dataset.autogrowBound) {
+      el.dataset.autogrowBound = '1';
+      el.addEventListener('input', () => autoGrowTxt(el));
+    }
+    autoGrowTxt(el);
+  });
+}
 
 window.closeM = () => {
   if (pickerMap) {
@@ -441,16 +452,36 @@ function injectAssets() {
       margin-bottom: 10px;
     }
     .inp:focus, .txt:focus { border-color: var(--gold); }
-    .txt { min-height: 84px; resize: vertical; line-height: 1.55; overflow-y: hidden; }
-    .wiz-photo-preview {
-      width: 100%;
-      max-height: 460px;
+    .txt {
+      min-height: 82px !important;
       height: auto;
-      object-fit: contain;
-      background: rgba(18, 2, 4, 0.72);
+      resize: none;
+      line-height: 1.55 !important;
+      white-space: pre-wrap !important;
+      word-break: break-word !important;
+      overflow-wrap: anywhere !important;
+      overflow-y: hidden !important;
+      display: block !important;
+    }
+    .mimo-card, .vale-ticket, .polaroid-meta, .nota-sticky, .place-reveal-box, .modal-box, .beat-bubble {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .vale-ticket p, .vale-ticket strong, .nota-sticky p, .nota-sticky strong,
+    .polaroid-meta p, .place-reveal-box p, .mimo-card p, .mimo-card strong {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .wiz-photo-preview {
+      width: 100% !important;
+      height: auto !important;
+      max-height: 70vh !important;
+      object-fit: contain !important;
+      background: rgba(18, 2, 4, 0.78);
       border-radius: 14px;
       margin-bottom: 10px;
-      display: block;
+      display: block !important;
     }
     label.lbl { display: block; font-size: 12px; color: var(--ivory-soft); margin-bottom: 5px; font-weight: 600; }
 
@@ -1179,7 +1210,18 @@ function injectAssets() {
 let swReg = null;
 async function initPWA() {
   if ('serviceWorker' in navigator) {
-    try { swReg = await navigator.serviceWorker.register('./sw.js'); } catch {}
+    try {
+      swReg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      if (swReg && swReg.update) {
+        swReg.update().catch(() => {});
+      }
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!sessionStorage.getItem('mimo_sw_reloaded')) {
+          sessionStorage.setItem('mimo_sw_reloaded', '1');
+          window.location.reload();
+        }
+      });
+    } catch {}
   }
 }
 
@@ -1269,7 +1311,12 @@ const DB = {
       lat: fullRow.lat ?? null,
       lng: fullRow.lng ?? null,
       click_message: fullRow.click_message || '',
-      maps_url: fullRow.maps_url || ''
+      maps_url: fullRow.maps_url || '',
+      vale_date_mode: fullRow.vale_date_mode || '',
+      vale_start_date: fullRow.vale_start_date || '',
+      vale_date: fullRow.vale_date || '',
+      points_cost: Number(fullRow.points_cost ?? 100),
+      secret_description: fullRow.secret_description || ''
     };
 
     if (sb) {
@@ -1428,6 +1475,33 @@ function getPlaceMatchingDate(dateStr) {
   return { place: idx !== -1 ? state.lugares[idx] : null, idx };
 }
 
+function formatValeDateBadge(meta) {
+  if (!meta || !meta.vale_date_mode) return '';
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const niceEnd = meta.vale_date ? fmtDate(meta.vale_date) : '';
+  const niceStart = meta.vale_start_date ? fmtDate(meta.vale_start_date) : '';
+
+  if (meta.vale_date_mode === 'range' && niceStart && niceEnd) {
+    const expired = meta.vale_date < todayStr;
+    return expired
+      ? `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(244,63,94,0.2);color:#fecdd3;border:1px solid rgba(244,63,94,0.45);margin-bottom:8px;">🗓️ Del ${niceStart} hasta el ${niceEnd} (Vencido)</div>`
+      : `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(229,181,103,0.18);color:var(--gold);border:1px solid rgba(229,181,103,0.42);margin-bottom:8px;">🗓️ Del ${niceStart} hasta el ${niceEnd}</div>`;
+  }
+  if (meta.vale_date_mode === 'since' && niceStart) {
+    return `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(52,211,153,0.18);color:#a7f3d0;border:1px solid rgba(52,211,153,0.42);margin-bottom:8px;">🚀 Inicia el ${niceStart} · Sin fecha límite</div>`;
+  }
+  if (meta.vale_date_mode === 'until' && niceEnd) {
+    const expired = meta.vale_date < todayStr;
+    return expired
+      ? `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(244,63,94,0.2);color:#fecdd3;border:1px solid rgba(244,63,94,0.45);margin-bottom:8px;">⏳ Fecha límite vencida (${niceEnd})</div>`
+      : `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(229,181,103,0.18);color:var(--gold);border:1px solid rgba(229,181,103,0.42);margin-bottom:8px;">⏳ Válido hasta el ${niceEnd}</div>`;
+  }
+  if (meta.vale_date_mode === 'specific' && niceEnd) {
+    return `<div style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(167,139,250,0.2);color:#e9d5ff;border:1px solid rgba(167,139,250,0.45);margin-bottom:8px;">📅 Para cumplir el ${niceEnd}</div>`;
+  }
+  return '';
+}
+
 function getChronoTimestamp(table, item) {
   const meta = getItemMeta(table, item);
   const d = (meta.memory_date || '').trim();
@@ -1461,6 +1535,11 @@ function getItemMeta(table, item) {
     lng: item.lng ?? fromCfg.lng ?? null,
     click_message: item.click_message || fromCfg.click_message || '',
     maps_url: item.maps_url || fromCfg.maps_url || '',
+    vale_date_mode: item.vale_date_mode || fromCfg.vale_date_mode || '',
+    vale_start_date: item.vale_start_date || fromCfg.vale_start_date || '',
+    vale_date: item.vale_date || fromCfg.vale_date || '',
+    points_cost: Number(item.points_cost ?? fromCfg.points_cost ?? 100),
+    secret_description: item.secret_description || fromCfg.secret_description || '',
     reactions: fromCfg.reactions || item.reactions || {}
   };
 }
@@ -1514,10 +1593,10 @@ const defaultDraft = {
   photos: [],
   places: [],
   vales: [
-    { title: 'Vale por una cena romántica', description: 'Tú eliges el lugar o yo cocino tu plato favorito.' },
-    { title: 'Vale por un masaje relajante', description: 'Sin límite de tiempo y con cero afanes.' },
-    { title: 'Vale por una escapada sorpresa', description: 'Tú solo alistas una chaqueta y yo me encargo del plan.' },
-    { title: 'Vale por "Hoy tienes toda la razón"', description: 'Comodín válido en cualquier momento, sin réplica.' }
+    { title: 'Vale por salida a cine + crispetas', description: 'Tú eliges la película y yo invito las entradas y el combo.', points_cost: 100, secret_description: '¡Desbloqueado! Incluye combo gigante de crispetas dulces/saladas, bebida y abrazo obligatorio en toda la peli 🍿🎬❤️' },
+    { title: 'Vale por una cena romántica', description: 'Tú eliges el restaurante o yo cocino tu plato favorito.', points_cost: 150, secret_description: '¡Desbloqueado! Noche completa con postre incluido, música bonita y cero afanes 🍷✨' },
+    { title: 'Vale por un masaje relajante', description: 'Sesión consentida para quitar todo el estrés del día.', points_cost: 200, secret_description: '¡Desbloqueado! Masaje de espalda, cuello y pies con aceitico rico y todos los mimos que pidas 💆‍♀️💕' },
+    { title: 'Vale por una escapada sorpresa', description: 'Tú solo alistas una chaqueta y yo me encargo del plan.', points_cost: 350, secret_description: '¡Desbloqueado! Paseo especial fuera de la rutina con fotos, comida rica y aventura para los dos 🚗🌄❤️' }
   ],
   question: '¿Quieres ser mi novia?',
   yesText: 'Sí, acepto ❤️'
@@ -2444,6 +2523,9 @@ function renderMain() {
           ${isCat ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`} ▾
         </button>
         <div style="display:flex;gap:6px;align-items:center;">
+          <button class="btn-gold" style="padding:6px 11px;font-size:11px;" onclick="openPointsModal()" title="Ver y asignar puntos">
+            ⭐ ${getLovePointsState().balance.toLocaleString('es-CO')} pts
+          </button>
           <button class="btn-ghost" style="padding:6px 9px;font-size:12px;" onclick="toggleChime()" title="Sonido de notificaciones">
             ${chimeEnabled ? '🔔' : '🔕'}
           </button>
@@ -2771,28 +2853,54 @@ function renderMain() {
 
       <!-- Cuponera de Vales de Amor -->
       <section id="sec-print-vales" class="mimo-card reveal">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
           <div>
             <div class="micro">Cuponera Interactiva</div>
             <h2 class="serif" style="font-size:24px;margin:4px 0 0;">Vales de amor</h2>
           </div>
-          <button class="btn-ivory" style="padding:9px 15px;font-size:12px;" onclick="openAddValeModal()">+ Crear vale</button>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn-ghost" style="padding:8px 12px;font-size:11px;border-color:rgba(229,181,103,0.45);color:var(--gold);" onclick="openPointsModal()">⭐ Puntos (${getLovePointsState().balance})</button>
+            <button class="btn-ivory" style="padding:9px 15px;font-size:12px;" onclick="openAddValeModal()">+ Crear vale</button>
+          </div>
         </div>
+        <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 14px;">
+          Tienes <strong style="color:var(--gold);">⭐ ${getLovePointsState().balance.toLocaleString('es-CO')} puntos</strong> disponibles. Canjea un vale para desbloquear su sorpresa secreta 🔒✨
+        </p>
 
         ${state.vales.map(v => {
           const meta = getItemMeta('vales', v);
           const isCatItem = meta.created_by === 'catalina';
           const used = Boolean(v.redeemed || v.used);
+          const dateBadge = formatValeDateBadge(meta);
+          const cost = Math.max(0, Number(meta.points_cost ?? 100));
+          const secretTxt = (meta.secret_description || '').trim();
           return `
             <div class="vale-ticket ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
                 <strong class="serif" style="font-size:18px;">🎟️ ${esc(v.title)}</strong>
-                <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
+                <div style="display:flex;gap:5px;align-items:center;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
+                  <span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;background:rgba(229,181,103,0.22);color:var(--gold);border:1px solid rgba(229,181,103,0.5);">
+                    ⭐ ${cost} pts
+                  </span>
+                  <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
+                </div>
               </div>
-              <p style="margin:0 0 12px;font-size:13px;color:var(--ivory-soft);line-height:1.5;">${esc(meta.description || v.description || '')}</p>
+              ${dateBadge}
+              <p style="margin:0 0 10px;font-size:13px;color:var(--ivory-soft);line-height:1.5;">${esc(meta.description || v.description || '')}</p>
+              ${secretTxt ? (used ? `
+                <div style="background:rgba(229,181,103,0.16);border:1px solid rgba(229,181,103,0.48);border-radius:12px;padding:10px 12px;margin-bottom:12px;animation:unfoldLetter 0.4s ease;">
+                  <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold);font-weight:800;margin-bottom:3px;">🔓 Sorpresa desbloqueada</div>
+                  <div style="font-size:13px;line-height:1.5;color:var(--ivory);">${esc(secretTxt)}</div>
+                </div>
+              ` : `
+                <div style="background:rgba(18,2,4,0.48);border:1px dashed rgba(229,181,103,0.38);border-radius:12px;padding:9px 12px;margin-bottom:12px;display:flex;align-items:center;gap:8px;">
+                  <span style="font-size:16px;">🔒</span>
+                  <span style="font-size:12px;color:var(--gold);font-style:italic;">Descripción secreta oculta · Canjea este vale para revelarla</span>
+                </div>
+              `) : ''}
               ${used
                 ? `<span class="vale-stamp">CANJEADO ✨</span>`
-                : `<button class="btn-gold" onclick="redeemVale('${esc(v.id)}')">Canjear este vale ✨</button>`
+                : `<button class="btn-gold" onclick="redeemVale('${esc(v.id)}')">Canjear por ${cost} pts ✨</button>`
               }
             </div>
           `;
@@ -2925,12 +3033,232 @@ window.acceptProposal = async () => {
 window.toggleLetter = (open) => { letterOpen = open; renderMain(); };
 window.nextLoveReason = () => { loveIdx += 1; renderMain(); };
 
+
+// ---------- Sistema de Puntos de Amor (Saldo inicial 1000 pts) ----------
+function getLovePointsState() {
+  const curData = C?.data || {};
+  const ledger = Array.isArray(curData.pointsLedger) ? curData.pointsLedger : null;
+  if (!ledger) {
+    return {
+      balance: 1000,
+      ledger: [
+        {
+          id: 'init-1000',
+          delta: 1000,
+          reason: 'Bono inicial de bienvenida por ser la mejor novia del mundo 💖✨',
+          by: 'sebastian',
+          at: curData.startDate ? (curData.startDate + 'T12:00:00') : new Date().toISOString()
+        }
+      ]
+    };
+  }
+  const balance = ledger.reduce((acc, item) => acc + (Number(item.delta) || 0), 0);
+  return { balance, ledger };
+}
+
+window.quickAddLovePoints = async (amount, reason, ev) => {
+  if (ev) spawnSparkles(ev.clientX || window.innerWidth / 2, ev.clientY || 240, ['⭐', '😘', '💕']);
+  try {
+    const { ledger: currentLedger } = getLovePointsState();
+    const nextLedger = [
+      ...currentLedger,
+      {
+        id: uid(),
+        delta: Number(amount),
+        reason,
+        by: currentUser || 'sebastian',
+        at: new Date().toISOString()
+      }
+    ];
+    const curData = (C && C.data) ? { ...C.data } : {};
+    curData.pointsLedger = nextLedger;
+    await DB.setCfg({ data: curData });
+    if (window.confetti) window.confetti({ particleCount: 65, spread: 58, origin: { y: 0.65 } });
+    playCuteChime();
+    toast(`+${amount} pts: ${reason} ⭐`);
+    openPointsModal();
+    renderMain();
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+
+window.openPointsModal = () => {
+  const his = C?.data?.his || 'Sebastian';
+  const her = C?.data?.her || 'Catalina';
+  const { balance, ledger } = getLovePointsState();
+
+  $('#modal').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
+      <div class="modal-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <span class="micro">Banco de Puntos de Amor ⭐</span>
+          <span class="author-badge catalina">💙 ${esc(her)}</span>
+        </div>
+        <div style="text-align:center;padding:14px 10px;margin:8px 0 14px;border-radius:18px;background:linear-gradient(135deg, rgba(229,181,103,0.22), rgba(124,29,33,0.45));border:1px solid rgba(229,181,103,0.48);">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.14em;color:var(--gold);font-weight:700;">Saldo disponible de ${esc(her)}</div>
+          <div class="serif" style="font-size:36px;font-weight:700;color:var(--ivory);line-height:1.15;margin-top:2px;">⭐ ${balance.toLocaleString('es-CO')} pts</div>
+          <div style="font-size:11px;color:var(--ivory-soft);margin-top:4px;">Úsalos para desbloquear y canjear tus vales secretos 🎟️</div>
+        </div>
+
+        <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid rgba(253,246,238,0.14);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span style="font-size:12px;font-weight:700;color:var(--gold);">⚡ Sumar puntos al instante (1 toque)</span>
+            <span style="font-size:10px;color:var(--ivory-soft);">Guía de recompensas</span>
+          </div>
+
+          <button type="button" class="btn-gold" style="width:100%;justify-content:space-between;padding:11px 14px;border-radius:16px;font-size:12.5px;margin-bottom:8px;box-shadow:0 8px 22px rgba(229,181,103,0.4);" onclick="quickAddLovePoints(1000000, '¡Por decir MI MACHO delante de la gente! Gana 1.000.000 pts y TODO lo que quiera mi reina 🔥🦁👑', event)">
+            <span>🦁🔥 Decir "MI MACHO" en público</span>
+            <strong>+1.000.000 + Todo 👑</strong>
+          </button>
+
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--ivory-soft);font-weight:700;margin:6px 0 6px;">💕 Tiernos &amp; Románticos</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:10px;">
+            ${[
+              { pts: 25, label: '😘 Besitos ricos', reason: 'Por darme besitos ricos 😘' },
+              { pts: 40, label: '🫂 Abrazo apretado', reason: 'Por un abrazo bien apretado y largo 🫂' },
+              { pts: 50, label: '✨ Hacerme reír', reason: 'Por hacerme reír y alegrarme el día ✨' },
+              { pts: 75, label: '🍳 Consentirme', reason: 'Por consentirme y cuidarme tanto 🥰' },
+              { pts: 100, label: '💆‍♀️ Masajito rico', reason: 'Por hacerme un masajito delicioso 💆‍♀️' },
+              { pts: 120, label: '🎬 Noche de peli', reason: 'Por nuestra noche de peli y mimos juntos 🍿' },
+              { pts: 150, label: '💕 Cita especial', reason: 'Por una cita hermosa juntos 💕' },
+              { pts: 250, label: '👑 Bono novia top', reason: 'Bono VIP por ser la mejor novia del mundo 👑❤️' }
+            ].map(p => `
+              <button type="button" class="btn-ghost" style="justify-content:space-between;padding:8px 10px;border-radius:14px;font-size:11.5px;border-color:rgba(229,181,103,0.32);" onclick="quickAddLovePoints(${p.pts}, '${p.reason.replace(/'/g, "\'")}', event)">
+                <span>${p.label}</span>
+                <strong style="color:var(--gold);">+${p.pts}</strong>
+              </button>
+            `).join('')}
+          </div>
+
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:#fda4af;font-weight:700;margin:4px 0 6px;">🌶️ Modo Picante / Hot (Nuestros secretos)</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;">
+            ${[
+              { pts: 150, label: '💋 Beso apasionado', reason: 'Por ese beso apasionado que me dejó sin aire 💋🔥' },
+              { pts: 200, label: '🔥 Mordidita rica', reason: 'Por esa mordidita rica y atrevida 🔥😈' },
+              { pts: 250, label: '📸 Foto atrevida', reason: 'Por mandarme una foto atrevida solo para mí 📸🌶️' },
+              { pts: 300, label: '🕯️ Masaje sensual', reason: 'Por un masaje sensual sin afanes 🕯️🔥' },
+              { pts: 400, label: '😈 Noche de pasión', reason: 'Por una noche inolvidable de pasión juntos 😈❤️‍🔥' },
+              { pts: 500, label: '🎁 Cumplir fantasía', reason: 'Por cumplirnos un antojo o fantasía juntos 🎁🔥' }
+            ].map(p => `
+              <button type="button" class="btn-ghost" style="justify-content:space-between;padding:8px 10px;border-radius:14px;font-size:11.5px;background:rgba(159,18,57,0.22);border-color:rgba(251,113,133,0.45);" onclick="quickAddLovePoints(${p.pts}, '${p.reason.replace(/'/g, "\'")}', event)">
+                <span>${p.label}</span>
+                <strong style="color:#fda4af;">+${p.pts}</strong>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <form id="add-points-form" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid rgba(253,246,238,0.14);">
+          <div style="font-size:12px;font-weight:700;color:var(--gold);margin-bottom:8px;">✍️ O asignar puntos personalizados</div>
+          <div style="display:grid;grid-template-columns:115px 1fr;gap:8px;">
+            <div>
+              <label class="lbl">Puntos</label>
+              <input id="pts-amount" class="inp" type="number" step="5" value="100" required />
+            </div>
+            <div>
+              <label class="lbl">¿Por qué se asignan?</label>
+              <input id="pts-reason" class="inp" placeholder="Ej: Por darme el abrazo más rico 🥰" required />
+            </div>
+          </div>
+          <button id="btn-save-pts" type="submit" class="btn-gold" style="width:100%;justify-content:center;">Sumar puntos a ${esc(her)} ⭐</button>
+        </form>
+
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold);font-weight:700;margin-bottom:8px;">
+          📜 Historial de movimientos (${ledger.length})
+        </div>
+        <div class="beat-history-list" style="max-height:190px;">
+          ${[...ledger].reverse().map(item => {
+            const isPos = Number(item.delta) >= 0;
+            const byName = item.by === 'catalina' ? her : his;
+            return `
+              <div class="beat-bubble" style="background:rgba(253,246,238,0.06);display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <div style="min-width:0;">
+                  <div style="font-size:13px;font-weight:600;color:var(--ivory);">${esc(item.reason)}</div>
+                  <div style="font-size:10px;color:var(--ivory-soft);margin-top:2px;">Por ${esc(byName)} · ${fmtTime(item.at)}</div>
+                </div>
+                <span style="font-weight:800;font-size:13px;white-space:nowrap;color:${isPos ? '#86efac' : '#fda4af'};">
+                  ${isPos ? '+' : ''}${Number(item.delta)} pts
+                </span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div style="text-align:right;margin-top:12px;">
+          <button type="button" class="btn-ghost" style="padding:6px 14px;font-size:12px;" onclick="closeM()">Cerrar</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  $('#add-points-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('#btn-save-pts');
+    const amount = parseInt($('#pts-amount').value, 10);
+    const reason = ($('#pts-reason').value || '').trim();
+    if (!amount || isNaN(amount) || !reason) return;
+    btn.disabled = true;
+    try {
+      const { ledger: currentLedger } = getLovePointsState();
+      const nextLedger = [
+        ...currentLedger,
+        {
+          id: uid(),
+          delta: amount,
+          reason,
+          by: currentUser || 'sebastian',
+          at: new Date().toISOString()
+        }
+      ];
+      const curData = (C && C.data) ? { ...C.data } : {};
+      curData.pointsLedger = nextLedger;
+      await DB.setCfg({ data: curData });
+      if (window.confetti && amount > 0) window.confetti({ particleCount: 70, spread: 60, origin: { y: 0.65 } });
+      playCuteChime();
+      toast(`${amount > 0 ? '+' : ''}${amount} puntos registrados ⭐`);
+      openPointsModal();
+      renderMain();
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message, true);
+    }
+  };
+};
+
 window.redeemVale = async (id) => {
+  const vale = state.vales.find(v => String(v.id) === String(id));
+  if (!vale) return;
+  const meta = getItemMeta('vales', vale);
+  const cost = Math.max(0, Number(meta.points_cost ?? 100));
+  const { balance, ledger } = getLovePointsState();
+
+  if (cost > 0 && balance < cost) {
+    toast(`Te faltan ${cost - balance} puntos para canjear este vale 🥺⭐`, true);
+    return;
+  }
+
   try {
     await DB.upd('vales', id, { redeemed: true });
+    if (cost > 0) {
+      const nextLedger = [
+        ...ledger,
+        {
+          id: uid(),
+          delta: -cost,
+          reason: `Canje de vale: ${vale.title} 🎟️`,
+          by: currentUser || 'catalina',
+          at: new Date().toISOString()
+        }
+      ];
+      const curData = (C && C.data) ? { ...C.data } : {};
+      curData.pointsLedger = nextLedger;
+      await DB.setCfg({ data: curData });
+    }
     state.vales = await DB.list('vales');
-    if (window.confetti) window.confetti({ particleCount: 80, spread: 65, origin: { y: 0.7 } });
-    toast('¡Vale canjeado con éxito! ✨🎟️');
+    if (window.confetti) window.confetti({ particleCount: 100, spread: 72, origin: { y: 0.7 } });
+    playCuteChime();
+    toast(cost > 0 ? `¡Vale canjeado (-${cost} pts)! Sorpresa desbloqueada 🔓✨` : '¡Vale canjeado con éxito! ✨🎟️');
     renderMain();
   } catch (e) {
     toast(e.message, true);
@@ -3353,6 +3681,20 @@ window.openAddPlaceModal = () => {
   };
 };
 
+window.updateValeModalDateUI = (mode) => {
+  const wrap = $('#vale-date-wrap');
+  const startCol = $('#vale-start-col');
+  const endCol = $('#vale-end-col');
+  const endLbl = $('#vale-end-lbl');
+  if (!wrap) return;
+  wrap.style.display = mode ? 'block' : 'none';
+  if (startCol) startCol.style.display = (mode === 'range' || mode === 'since') ? 'block' : 'none';
+  if (endCol) endCol.style.display = (mode === 'range' || mode === 'until' || mode === 'specific') ? 'block' : 'none';
+  if (endLbl) {
+    endLbl.textContent = mode === 'range' ? 'Va hasta el día' : (mode === 'until' ? 'Válido hasta el' : 'Fecha para cumplirlo');
+  }
+};
+
 window.openAddValeModal = () => {
   const isCat = currentUser === 'catalina';
   $('#modal').innerHTML = `
@@ -3363,11 +3705,42 @@ window.openAddValeModal = () => {
         </span>
         <h3 class="serif" style="font-size:24px;margin:4px 0 12px;">Crear nuevo vale de amor 🎟️</h3>
         <form id="add-vale-form">
-          <label class="lbl">Título del vale</label>
-          <input id="vale-title" class="inp" placeholder="Ej: Vale por un postre sorpresa" required />
-          <label class="lbl">¿En qué consiste?</label>
-          <textarea id="vale-desc" class="txt" placeholder="Describe qué incluye este comodín..." required></textarea>
-          <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;">
+            <div>
+              <label class="lbl">Título del vale</label>
+              <textarea id="vale-title" class="txt" data-minh="48" style="min-height:48px !important;" rows="1" placeholder="Ej: Vale por salida a cine" required></textarea>
+            </div>
+            <div>
+              <label class="lbl">Costo (pts)</label>
+              <input id="vale-points" class="inp" type="number" min="0" step="10" value="100" required />
+            </div>
+          </div>
+          <label class="lbl">Descripción inicial (visible antes de redimir)</label>
+          <textarea id="vale-desc" class="txt" data-minh="58" style="min-height:58px !important;" placeholder="Lo que puede leer antes de canjearlo..." required></textarea>
+          <label class="lbl">🔒 Texto secreto (se desbloquea al redimirlo)</label>
+          <textarea id="vale-secret-desc" class="txt" data-minh="58" style="min-height:58px !important;" placeholder="Opcional: detalle sorpresa que aparecerá solo cuando lo redima..."></textarea>
+
+          <label class="lbl">Fecha o vigencia (opcional)</label>
+          <select id="vale-date-mode" class="inp" onchange="updateValeModalDateUI(this.value)">
+            <option value="">∞ Sin fecha límite (cuando quieras)</option>
+            <option value="range">🗓️ Desde tal día hasta tal día</option>
+            <option value="since">🚀 Inicia tal día (sin límite)</option>
+            <option value="until">⏳ Con límite de tiempo (válido hasta...)</option>
+            <option value="specific">📅 Para una fecha en específico</option>
+          </select>
+
+          <div id="vale-date-wrap" style="display:none;">
+            <div id="vale-start-col" style="display:none;">
+              <label class="lbl">Inicia el día</label>
+              <input id="vale-start-val" class="inp" type="date" value="${new Date().toISOString().slice(0, 10)}" />
+            </div>
+            <div id="vale-end-col" style="display:none;">
+              <label id="vale-end-lbl" class="lbl">Va hasta el día</label>
+              <input id="vale-date-val" class="inp" type="date" value="${new Date().toISOString().slice(0, 10)}" />
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
             <button type="button" class="btn-ghost" onclick="closeM()">Cancelar</button>
             <button id="btn-save-vale" type="submit" class="btn-ivory">Crear vale ✨</button>
           </div>
@@ -3380,9 +3753,17 @@ window.openAddValeModal = () => {
     const btn = $('#btn-save-vale');
     btn.disabled = true;
     try {
+      const mode = $('#vale-date-mode')?.value || '';
+      const sVal = (mode === 'range' || mode === 'since') ? ($('#vale-start-val')?.value || '') : '';
+      const dVal = (mode === 'range' || mode === 'until' || mode === 'specific') ? ($('#vale-date-val')?.value || '') : '';
       await DB.add('vales', {
         title: $('#vale-title').value.trim(),
         description: $('#vale-desc').value.trim(),
+        secret_description: ($('#vale-secret-desc')?.value || '').trim(),
+        points_cost: parseInt($('#vale-points')?.value, 10) || 0,
+        vale_date_mode: mode,
+        vale_start_date: sVal,
+        vale_date: dVal,
         redeemed: false,
         created_by: currentUser || 'sebastian'
       });
@@ -4000,16 +4381,62 @@ function renderWizard() {
   } else if (step === 5) {
     bodyHtml = `
       <h2 class="serif" style="font-size:26px;margin:0 0 12px;">6. Vales de amor iniciales 🎟️</h2>
-      <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">Luego ambos podrán crear más vales desde la app.</p>
+      <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">Puedes dejarlos sin límite de tiempo o ponerles una fecha opcional. Luego ambos podrán crear más vales desde la app.</p>
       <div id="w-vales-list">
         ${(D.vales || []).map((v, i) => `
           <div class="mimo-card" style="padding:12px;margin-bottom:8px;">
-            <input class="inp" value="${esc(v.title)}" oninput="D.vales[${i}].title=this.value;saveDraftLocal();" />
-            <input class="inp" value="${esc(v.description)}" oninput="D.vales[${i}].description=this.value;saveDraftLocal();" />
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span style="font-size:11px;color:var(--gold);font-weight:700;">🎟️ Vale #${i + 1}</span>
+              ${(D.vales || []).length > 1 ? `<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:10px;" onclick="D.vales.splice(${i},1);saveDraftLocal();renderWizard();">Quitar</button>` : ''}
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;">
+              <div>
+                <label class="lbl">Título del vale</label>
+                <textarea class="txt" data-minh="48" style="min-height:48px !important;" rows="1" placeholder="Título del vale" oninput="D.vales[${i}].title=this.value;saveDraftLocal();autoGrowTxt(this);">${esc(v.title)}</textarea>
+              </div>
+              <div>
+                <label class="lbl">Costo (pts)</label>
+                <input class="inp" type="number" min="0" step="10" value="${Number(v.points_cost ?? 100)}" oninput="D.vales[${i}].points_cost=parseInt(this.value,10)||0;saveDraftLocal();" />
+              </div>
+            </div>
+            <label class="lbl">Descripción inicial (visible antes de canjear)</label>
+            <textarea class="txt" data-minh="56" style="min-height:56px !important;" rows="2" placeholder="Pista o descripción inicial del vale..." oninput="D.vales[${i}].description=this.value;saveDraftLocal();autoGrowTxt(this);">${esc(v.description)}</textarea>
+            <label class="lbl">🔒 Texto secreto (solo se revela al canjearlo)</label>
+            <textarea class="txt" data-minh="56" style="min-height:56px !important;" rows="2" placeholder="Ej: ¡Sorpresa! Incluye combo grande y postre..." oninput="D.vales[${i}].secret_description=this.value;saveDraftLocal();autoGrowTxt(this);">${esc(v.secret_description || '')}</textarea>
+            <label class="lbl">Vigencia o fechas del vale (opcional)</label>
+            <select class="inp" style="margin-bottom:${v.vale_date_mode ? '8px' : '0'};" onchange="D.vales[${i}].vale_date_mode=this.value;if(this.value&&!D.vales[${i}].vale_start_date)D.vales[${i}].vale_start_date=D.startDate;if(this.value&&!D.vales[${i}].vale_date)D.vales[${i}].vale_date=D.startDate;saveDraftLocal();renderWizard();">
+              <option value="" ${!v.vale_date_mode ? 'selected' : ''}>∞ Sin límite de tiempo</option>
+              <option value="range" ${v.vale_date_mode === 'range' ? 'selected' : ''}>🗓️ Desde tal día hasta tal día</option>
+              <option value="since" ${v.vale_date_mode === 'since' ? 'selected' : ''}>🚀 Inicia tal día (sin límite)</option>
+              <option value="until" ${v.vale_date_mode === 'until' ? 'selected' : ''}>⏳ Válido hasta...</option>
+              <option value="specific" ${v.vale_date_mode === 'specific' ? 'selected' : ''}>📅 Para un día específico</option>
+            </select>
+            ${v.vale_date_mode === 'range' ? `
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div>
+                  <label class="lbl">Inicia el</label>
+                  <input class="inp" style="margin-bottom:0;" type="date" value="${esc(v.vale_start_date || D.startDate)}" oninput="D.vales[${i}].vale_start_date=this.value;saveDraftLocal();" />
+                </div>
+                <div>
+                  <label class="lbl">Va hasta el</label>
+                  <input class="inp" style="margin-bottom:0;" type="date" value="${esc(v.vale_date || D.startDate)}" oninput="D.vales[${i}].vale_date=this.value;saveDraftLocal();" />
+                </div>
+              </div>
+            ` : v.vale_date_mode === 'since' ? `
+              <div>
+                <label class="lbl">Inicia el día</label>
+                <input class="inp" style="margin-bottom:0;" type="date" value="${esc(v.vale_start_date || D.startDate)}" oninput="D.vales[${i}].vale_start_date=this.value;saveDraftLocal();" />
+              </div>
+            ` : v.vale_date_mode ? `
+              <div>
+                <label class="lbl">${v.vale_date_mode === 'until' ? 'Válido hasta el' : 'Fecha para cumplirlo'}</label>
+                <input class="inp" style="margin-bottom:0;" type="date" value="${esc(v.vale_date || D.startDate)}" oninput="D.vales[${i}].vale_date=this.value;saveDraftLocal();" />
+              </div>
+            ` : ''}
           </div>
         `).join('')}
       </div>
-      <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:''});saveDraftLocal();renderWizard();">+ Añadir otro vale</button>
+      <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:'',secret_description:'',points_cost:100,vale_date_mode:'',vale_start_date:'',vale_date:''});saveDraftLocal();renderWizard();">+ Añadir otro vale</button>
     `;
   } else if (step === 6) {
     bodyHtml = `
@@ -4051,7 +4478,7 @@ function renderWizard() {
     </div>
   `;
 
-  $$('.txt').forEach(el => autoGrowTxt(el));
+  requestAnimationFrame(() => bindAllAutoGrow(document));
   if (step === 2 && $('#w-photo-files')) {
     $('#w-photo-files').onchange = (e) => handleWizardPhotoFiles(e.target.files);
   }
@@ -4133,6 +4560,11 @@ window.publishApp = async () => {
           await DB.add('vales', {
             title: v.title.trim(),
             description: (v.description || '').trim(),
+            secret_description: (v.secret_description || '').trim(),
+            points_cost: Number(v.points_cost ?? 100),
+            vale_date_mode: v.vale_date_mode || '',
+            vale_start_date: (v.vale_date_mode === 'range' || v.vale_date_mode === 'since') ? (v.vale_start_date || '') : '',
+            vale_date: (v.vale_date_mode === 'range' || v.vale_date_mode === 'until' || v.vale_date_mode === 'specific') ? (v.vale_date || '') : '',
             redeemed: false,
             created_by: 'sebastian'
           });
@@ -4158,6 +4590,15 @@ window.publishApp = async () => {
         question: D.question,
         yesText: D.yesText,
         heartbeats: [],
+        pointsLedger: C?.data?.pointsLedger || [
+          {
+            id: 'init-1000',
+            delta: 1000,
+            reason: 'Bono inicial de bienvenida por ser la mejor novia del mundo 💖✨',
+            by: 'sebastian',
+            at: new Date().toISOString()
+          }
+        ],
         meta: C?.data?.meta || {}
       }
     });
@@ -4184,6 +4625,13 @@ window.publishApp = async () => {
 (async function boot() {
   injectAssets();
   await initPWA();
+  const modalEl = $('#modal');
+  if (modalEl && !modalEl.dataset.obsBound) {
+    modalEl.dataset.obsBound = '1';
+    new MutationObserver(() => requestAnimationFrame(() => bindAllAutoGrow(modalEl)))
+      .observe(modalEl, { childList: true, subtree: true });
+  }
+
 
   $('#root').innerHTML = `
     <div class="lock-screen">
