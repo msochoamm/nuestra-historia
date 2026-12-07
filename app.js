@@ -45,6 +45,13 @@ const toast = (m, isErr = false) => {
   setTimeout(() => { d.classList.remove('show'); setTimeout(() => d.remove(), 320); }, 3400);
 };
 
+
+window.autoGrowTxt = (el) => {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.max(76, el.scrollHeight) + 'px';
+};
+
 window.closeM = () => {
   if (pickerMap) {
     try { pickerMap.remove(); } catch {}
@@ -434,7 +441,17 @@ function injectAssets() {
       margin-bottom: 10px;
     }
     .inp:focus, .txt:focus { border-color: var(--gold); }
-    .txt { min-height: 88px; resize: vertical; }
+    .txt { min-height: 84px; resize: vertical; line-height: 1.55; overflow-y: hidden; }
+    .wiz-photo-preview {
+      width: 100%;
+      max-height: 460px;
+      height: auto;
+      object-fit: contain;
+      background: rgba(18, 2, 4, 0.72);
+      border-radius: 14px;
+      margin-bottom: 10px;
+      display: block;
+    }
     label.lbl { display: block; font-size: 12px; color: var(--ivory-soft); margin-bottom: 5px; font-weight: 600; }
 
     .top-bar {
@@ -761,16 +778,17 @@ function injectAssets() {
     }
     .polaroid-card img {
       width: 100%;
-      height: 300px;
-      max-height: 340px;
-      object-fit: cover;
+      height: auto;
+      max-height: 440px;
+      object-fit: contain;
+      background: #140305;
       display: block;
       cursor: zoom-in;
       transition: transform 0.45s ease;
     }
     .photo-grid .polaroid-card img {
       height: auto;
-      max-height: 380px;
+      max-height: 480px;
     }
 
     /* Corazón gigante al dar doble toque */
@@ -1226,11 +1244,18 @@ function compressImage(file, maxW = 1280, quality = 0.82) {
 // ---------- Capa de datos blindada (guarda y actualiza al instante en Supabase) ----------
 const DB = {
   async list(t) {
+    let rows = [];
     if (sb) {
       const { data, error } = await sb.from(t).select('*').order('created_at', { ascending: true });
-      if (!error && data) return data;
+      if (!error && data) rows = data;
+      else rows = LS('t_' + t) || [];
+    } else {
+      rows = LS('t_' + t) || [];
     }
-    return LS('t_' + t) || [];
+    if (t === 'recuerdos' || t === 'lugares' || t === 'cartas') {
+      return sortByDateAsc(t, rows);
+    }
+    return rows;
   },
 
   async add(t, r) {
@@ -1371,6 +1396,57 @@ async function saveItemMeta(table, id, meta) {
   } catch (e) {
     console.warn('Meta sync:', e);
   }
+}
+
+
+
+function normalizeDateOnly(val) {
+  if (!val) return '';
+  const s = String(val).trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : '';
+}
+
+function getPhotosMatchingDate(dateStr) {
+  const target = normalizeDateOnly(dateStr);
+  if (!target) return [];
+  return (state.recuerdos || []).filter(r => {
+    const rm = getItemMeta('recuerdos', r);
+    const rDate = normalizeDateOnly(rm.memory_date || r.created_at);
+    return rDate === target;
+  });
+}
+
+function getPlaceMatchingDate(dateStr) {
+  const target = normalizeDateOnly(dateStr);
+  if (!target) return { place: null, idx: -1 };
+  const idx = (state.lugares || []).findIndex(l => {
+    const lm = getItemMeta('lugares', l);
+    const lDate = normalizeDateOnly(lm.memory_date || l.created_at);
+    return lDate === target;
+  });
+  return { place: idx !== -1 ? state.lugares[idx] : null, idx };
+}
+
+function getChronoTimestamp(table, item) {
+  const meta = getItemMeta(table, item);
+  const d = (meta.memory_date || '').trim();
+  const t = (meta.memory_time || '').trim();
+  if (d) {
+    const timePart = t ? (t.length === 5 ? t + ':00' : t) : '12:00:00';
+    const parsed = new Date(`${d}T${timePart}`).getTime();
+    if (!isNaN(parsed)) return parsed;
+  }
+  const fallback = new Date(item.created_at || 0).getTime();
+  return isNaN(fallback) ? 0 : fallback;
+}
+
+function sortByDateAsc(table, arr) {
+  return [...(arr || [])].sort((a, b) => getChronoTimestamp(table, a) - getChronoTimestamp(table, b));
+}
+
+function sortByDateDesc(table, arr) {
+  return [...(arr || [])].sort((a, b) => getChronoTimestamp(table, b) - getChronoTimestamp(table, a));
 }
 
 function getItemMeta(table, item) {
@@ -2043,7 +2119,13 @@ function initMainMap() {
   attachFreeTileLayer(mainMap);
 
   const bounds = [];
-  state.lugares.forEach((l, idx) => {
+  const orderedLugares = sortByDateAsc('lugares', state.lugares);
+  state.lugares = orderedLugares;
+
+  const orderedRecuerdos = sortByDateAsc('recuerdos', state.recuerdos);
+  state.recuerdos = orderedRecuerdos;
+
+  orderedLugares.forEach((l, idx) => {
     const meta = getItemMeta('lugares', l);
     const lat = parseFloat(meta.lat);
     const lng = parseFloat(meta.lng);
@@ -2051,16 +2133,30 @@ function initMainMap() {
       const isCatItem = meta.created_by === 'catalina';
       const marker = window.L.marker([lat, lng], { icon: createPinIcon(isCatItem) }).addTo(mainMap);
       const msgText = meta.click_message || meta.description || l.description || '';
-      const dateStr = fmtDate(meta.memory_date || l.created_at, meta.memory_time);
+      const rawDate = meta.memory_date || l.created_at;
+      const dateStr = fmtDate(rawDate, meta.memory_time);
+      const matchedPhotos = getPhotosMatchingDate(rawDate);
+
+      const thumbsHtml = matchedPhotos.length > 0 ? `
+        <div style="display:flex;gap:5px;overflow-x:auto;margin:7px 0 6px;padding-bottom:2px;">
+          ${matchedPhotos.map(p => {
+            const pUrl = p.url || p.image_url || '';
+            const pIdx = orderedRecuerdos.indexOf(p);
+            return pUrl ? `<img src="${esc(pUrl)}" onclick="openLightbox(${pIdx})" style="width:68px;height:68px;object-fit:cover;border-radius:8px;border:1.5px solid #e5b567;flex-shrink:0;cursor:pointer;" title="Tocar para ampliar foto" />` : '';
+          }).join('')}
+        </div>
+      ` : '';
+
       marker.bindPopup(`
-        <div style="min-width:190px;max-width:240px;">
+        <div style="min-width:200px;max-width:255px;">
           <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:#e5b567;font-weight:700;">
             ${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`} · ${dateStr}
           </div>
-          <div style="font-family:'Playfair Display',serif;font-size:16px;font-weight:700;margin:3px 0 5px;">
+          <div style="font-family:'Playfair Display',serif;font-size:16px;font-weight:700;margin:3px 0 4px;">
             📍 ${esc(l.title)}
           </div>
-          ${meta.description ? `<div style="font-size:12px;opacity:0.88;margin-bottom:6px;">${esc(meta.description)}</div>` : ''}
+          ${thumbsHtml}
+          ${meta.description ? `<div style="font-size:12px;opacity:0.9;margin-bottom:6px;line-height:1.4;">${esc(meta.description)}</div>` : ''}
           ${msgText ? `<div style="background:rgba(229,181,103,0.18);border-left:2px solid #e5b567;padding:6px 8px;border-radius:6px;font-size:12px;font-style:italic;">“${esc(msgText)}”</div>` : ''}
         </div>
       `);
@@ -2070,6 +2166,38 @@ function initMainMap() {
       });
       bounds.push([lat, lng]);
     }
+  });
+
+  // También dibujar pines de recuerdos con GPS cuya fecha/ubicación no esté ya cubierta por un punto de lugares
+  orderedRecuerdos.forEach((r, rIdx) => {
+    const meta = getItemMeta('recuerdos', r);
+    const lat = parseFloat(meta.lat);
+    const lng = parseFloat(meta.lng);
+    if (isNaN(lat) || isNaN(lng)) return;
+    const rDate = normalizeDateOnly(meta.memory_date || r.created_at);
+    const alreadyCovered = orderedLugares.some(l => {
+      const lm = getItemMeta('lugares', l);
+      const sameDate = rDate && normalizeDateOnly(lm.memory_date || l.created_at) === rDate;
+      const nearCoords = Math.abs(parseFloat(lm.lat) - lat) < 0.00025 && Math.abs(parseFloat(lm.lng) - lng) < 0.00025;
+      return sameDate || nearCoords;
+    });
+    if (alreadyCovered) return;
+
+    const isCatItem = meta.created_by === 'catalina';
+    const imgUrl = r.url || r.image_url || '';
+    const cap = meta.caption || r.title || 'Recuerdo';
+    const dateStr = fmtDate(meta.memory_date || r.created_at, meta.memory_time);
+    const pMarker = window.L.marker([lat, lng], { icon: createPinIcon(isCatItem) }).addTo(mainMap);
+    pMarker.bindPopup(`
+      <div style="min-width:190px;max-width:240px;">
+        <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:#e5b567;font-weight:700;">
+          📸 ${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`} · ${dateStr}
+        </div>
+        ${imgUrl ? `<img src="${esc(imgUrl)}" onclick="openLightbox(${rIdx})" style="width:100%;max-height:130px;object-fit:contain;background:#140305;border-radius:10px;margin:6px 0;cursor:pointer;" />` : ''}
+        <div style="font-size:12px;line-height:1.45;">${esc(cap)}</div>
+      </div>
+    `);
+    bounds.push([lat, lng]);
   });
 
   if (bounds.length === 1) {
@@ -2096,13 +2224,34 @@ function renderSelectedPlaceCard() {
     ? `https://www.google.com/maps?q=${meta.lat},${meta.lng}`
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.title || '')}`);
 
+  const rawDate = meta.memory_date || l.created_at;
+  const matchedPhotos = getPhotosMatchingDate(rawDate);
+  const linkedThumbsHtml = matchedPhotos.length > 0 ? `
+    <div style="margin:8px 0 10px;">
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold);font-weight:700;margin-bottom:6px;">
+        📸 Fotos de este día (${matchedPhotos.length}) · Toca para ampliar
+      </div>
+      <div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;">
+        ${matchedPhotos.map(p => {
+          const pUrl = p.url || p.image_url || '';
+          const pIdx = state.recuerdos.indexOf(p);
+          return pUrl ? `
+            <img src="${esc(pUrl)}" onclick="openLightbox(${pIdx})"
+              style="width:84px;height:84px;object-fit:cover;border-radius:12px;border:1.5px solid rgba(229,181,103,0.65);flex-shrink:0;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.35);" />
+          ` : '';
+        }).join('')}
+      </div>
+    </div>
+  ` : '';
+
   box.innerHTML = `
     <div class="place-reveal-box ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-        <span style="font-size:11px;color:var(--gold);font-weight:700;">📅 ${fmtDate(meta.memory_date || l.created_at, meta.memory_time)}</span>
+        <span style="font-size:11px;color:var(--gold);font-weight:700;">📅 ${fmtDate(rawDate, meta.memory_time)}</span>
         <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
       </div>
       <h3 class="serif" style="font-size:20px;margin:0 0 6px;">📍 ${esc(l.title)}</h3>
+      ${linkedThumbsHtml}
       ${meta.description ? `<p style="margin:0 0 10px;font-size:13px;line-height:1.5;color:var(--ivory);"><strong>Lo que sucedió:</strong> ${esc(meta.description)}</p>` : ''}
       ${meta.click_message ? `
         <div style="background:rgba(253,246,238,0.1);border-radius:12px;padding:10px 12px;margin-bottom:10px;border-left:3px solid var(--gold);">
@@ -2136,17 +2285,121 @@ window.jumpToPhotoCoords = (idx) => {
   const item = state.recuerdos[idx];
   if (!item) return;
   const meta = getItemMeta('recuerdos', item);
-  const numLat = parseFloat(meta.lat);
-  const numLng = parseFloat(meta.lng);
-  const label = meta.caption || item.title || 'Ubicación de la foto';
+  let numLat = parseFloat(meta.lat);
+  let numLng = parseFloat(meta.lng);
+  const label = meta.caption || item.title || 'Recuerdo especial';
+  const imgUrl = item.url || item.image_url || '';
+  const dateStr = fmtDate(meta.memory_date || item.created_at, meta.memory_time);
+
+  // Buscar primero si existe un lugar en el mapa con la misma fecha para unirlos automáticamente
+  const matchedPlace = getPlaceMatchingDate(meta.memory_date || item.created_at);
+  if (matchedPlace.place) {
+    const lm = getItemMeta('lugares', matchedPlace.place);
+    const pLat = parseFloat(lm.lat);
+    const pLng = parseFloat(lm.lng);
+    if (!isNaN(pLat) && !isNaN(pLng)) {
+      numLat = pLat;
+      numLng = pLng;
+    }
+    selectedPlaceIdx = matchedPlace.idx;
+    renderSelectedPlaceCard();
+  }
+
   if (mainMap && !isNaN(numLat) && !isNaN(numLng)) {
     $('#main-love-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     mainMap.flyTo([numLat, numLng], 16, { duration: 1.1 });
-    window.L.popup()
-      .setLatLng([numLat, numLng])
-      .setContent(`<div style="font-size:13px;font-weight:700;">📸 ${esc(label)}</div><div style="font-size:11px;color:#e5b567;">${numLat}, ${numLng}</div>`)
-      .openOn(mainMap);
+    setTimeout(() => {
+      window.L.popup()
+        .setLatLng([numLat, numLng])
+        .setContent(`
+          <div style="min-width:190px;max-width:240px;">
+            <div style="font-size:10px;color:#e5b567;font-weight:700;">📸 ${dateStr}</div>
+            ${imgUrl ? `<img src="${esc(imgUrl)}" style="width:100%;max-height:130px;object-fit:contain;background:#140305;border-radius:10px;margin:6px 0;" />` : ''}
+            <div style="font-size:13px;font-weight:700;">${esc(label)}</div>
+            <div style="font-size:11px;color:#e5b567;margin-top:3px;">📍 ${numLat.toFixed(5)}, ${numLng.toFixed(5)}</div>
+          </div>
+        `)
+        .openOn(mainMap);
+    }, 350);
+  } else {
+    openAssignPhotoLocationModal(idx);
   }
+};
+
+window.openAssignPhotoLocationModal = (idx) => {
+  const item = state.recuerdos[idx];
+  if (!item) return;
+  const meta = getItemMeta('recuerdos', item);
+  const isCat = currentUser === 'catalina';
+  let pickedLat = 4.6533;
+  let pickedLng = -74.0836;
+  let pinMarker = null;
+
+  $('#modal').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
+      <div class="modal-box">
+        <div class="micro">Ubicar Recuerdo en el Mapa 📍</div>
+        <h3 class="serif" style="font-size:22px;margin:4px 0 8px;">¿Dónde tomamos esta foto?</h3>
+        <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 8px;">
+          Esta foto no tenía GPS guardado. Toca el mapa para marcar el sitio exacto y vincularlo para siempre.
+        </p>
+        <div id="assign-photo-map" class="picker-map-box"></div>
+        <div id="assign-coords-lbl" style="font-size:11px;color:var(--gold);margin-bottom:10px;">📍 ${pickedLat}, ${pickedLng}</div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn-ghost" onclick="closeM()">Cancelar</button>
+          <button type="button" id="btn-save-photo-gps" class="btn-ivory">Guardar ubicación 📍</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  setTimeout(() => {
+    const el = $('#assign-photo-map');
+    if (el && window.L) {
+      pickerMap = window.L.map(el).setView([pickedLat, pickedLng], 13);
+      attachFreeTileLayer(pickerMap);
+      const setPin = (lat, lng) => {
+        pickedLat = Number(lat.toFixed(6));
+        pickedLng = Number(lng.toFixed(6));
+        const lbl = $('#assign-coords-lbl');
+        if (lbl) lbl.textContent = `📍 ${pickedLat}, ${pickedLng}`;
+        if (pinMarker) pinMarker.setLatLng([pickedLat, pickedLng]);
+        else pinMarker = window.L.marker([pickedLat, pickedLng], { icon: createPinIcon(isCat) }).addTo(pickerMap);
+      };
+      setPin(pickedLat, pickedLng);
+      pickerMap.on('click', (e) => setPin(e.latlng.lat, e.latlng.lng));
+    }
+  }, 50);
+
+  $('#btn-save-photo-gps').onclick = async () => {
+    const btn = $('#btn-save-photo-gps');
+    btn.disabled = true;
+    btn.textContent = 'Guardando...';
+    try {
+      await saveItemMeta('recuerdos', item.id, { lat: pickedLat, lng: pickedLng });
+      await DB.add('lugares', {
+        title: (meta.caption || item.title || 'Recuerdo especial').slice(0, 48),
+        description: meta.caption || item.title || '',
+        maps_url: `https://www.google.com/maps?q=${pickedLat},${pickedLng}`,
+        lat: pickedLat,
+        lng: pickedLng,
+        click_message: meta.caption || item.title || 'Momento especial ❤️',
+        memory_date: meta.memory_date || new Date().toISOString().slice(0, 10),
+        memory_time: meta.memory_time || '',
+        created_by: meta.created_by || currentUser || 'sebastian'
+      });
+      state.recuerdos = await DB.list('recuerdos');
+      state.lugares = await DB.list('lugares');
+      closeM();
+      renderMain();
+      setTimeout(() => jumpToPhotoCoords(idx), 250);
+      toast('¡Ubicación vinculada al recuerdo y al mapa! 📍✨');
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Guardar ubicación 📍';
+      toast(err.message, true);
+    }
+  };
 };
 
 // ============================================================================
@@ -2386,11 +2639,16 @@ function renderMain() {
                       </span>
                     </div>
                     <p style="margin:0 0 ${hasGps ? '8px' : '0'};font-size:14px;line-height:1.5;color:var(--ivory);">${esc(caption)}</p>
-                    ${hasGps ? `
-                      <button type="button" class="gps-pill" onclick="jumpToPhotoCoords(${idx})">
-                        📍 Ver ubicación en mapa (${Number(meta.lat).toFixed(4)}, ${Number(meta.lng).toFixed(4)})
-                      </button>
-                    ` : ''}
+                    ${(() => {
+                      const matchedPlace = getPlaceMatchingDate(meta.memory_date || item.created_at);
+                      const hasLinkedPlace = Boolean(matchedPlace.place);
+                      const btnLabel = hasLinkedPlace
+                        ? `📍 ${esc(matchedPlace.place.title)} · Ver en el mapa`
+                        : (hasGps
+                            ? `📍 Ver en el mapa (${Number(meta.lat).toFixed(4)}, ${Number(meta.lng).toFixed(4)})`
+                            : `📍 Mostrar / marcar en el mapa`);
+                      return `<button type="button" class="gps-pill" onclick="jumpToPhotoCoords(${idx})">${btnLabel}</button>`;
+                    })()}
                     <div class="reaction-bar">
                       ${reactEmojis.map(em => {
                         const cnt = rx[em] || 0;
@@ -2443,13 +2701,27 @@ function renderMain() {
         ` : state.lugares.map((l, idx) => {
           const meta = getItemMeta('lugares', l);
           const isCatItem = meta.created_by === 'catalina';
+          const rawDate = meta.memory_date || l.created_at;
+          const sameDayPhotos = getPhotosMatchingDate(rawDate);
+          const thumbsStrip = sameDayPhotos.length > 0 ? `
+            <div style="display:flex;gap:6px;overflow-x:auto;margin:7px 0 6px;padding-bottom:2px;">
+              ${sameDayPhotos.map(p => {
+                const pUrl = p.url || p.image_url || '';
+                const pIdx = state.recuerdos.indexOf(p);
+                return pUrl ? `<img src="${esc(pUrl)}" onclick="event.stopPropagation();openLightbox(${pIdx})" style="width:54px;height:54px;object-fit:cover;border-radius:10px;border:1px solid rgba(229,181,103,0.55);flex-shrink:0;" />` : '';
+              }).join('')}
+            </div>
+          ` : '';
           return `
             <div class="mimo-card ${isCatItem ? 'by-catalina' : 'by-sebastian'}" style="padding:14px 16px;margin-bottom:10px;cursor:pointer;" onclick="focusPlaceOnMap(${idx})">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
                 <strong style="font-size:15px;">📍 ${esc(l.title)}</strong>
                 <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
               </div>
-              <div style="font-size:11px;color:var(--gold);margin-bottom:4px;">📅 ${fmtDate(meta.memory_date || l.created_at, meta.memory_time)}</div>
+              <div style="font-size:11px;color:var(--gold);margin-bottom:4px;">
+                📅 ${fmtDate(rawDate, meta.memory_time)} ${sameDayPhotos.length > 0 ? `· 📸 ${sameDayPhotos.length} ${sameDayPhotos.length === 1 ? 'foto' : 'fotos'}` : ''}
+              </div>
+              ${thumbsStrip}
               <p style="margin:0;font-size:13px;color:var(--ivory-soft);line-height:1.45;">${esc(meta.description || l.description || '')}</p>
             </div>
           `;
@@ -2901,7 +3173,7 @@ window.openLightbox = (idx) => {
             }).join('')}
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            ${hasGps ? `<button class="gps-pill" onclick="activeLightboxIdx=null;closeM();jumpToPhotoCoords(${safeIdx})">📍 Ver en mapa</button>` : '<span style="font-size:11px;color:var(--ivory-soft);">👉 Desliza para ver más fotos</span>'}
+            <button class="gps-pill" onclick="activeLightboxIdx=null;closeM();jumpToPhotoCoords(${safeIdx})">${hasGps ? '📍 Ver en el mapa' : '📍 Ubicar en el mapa'}</button>
             <button class="btn-ivory" style="padding:8px 16px;font-size:12px;" onclick="activeLightboxIdx=null;closeM()">Cerrar</button>
           </div>
         </div>
@@ -3629,6 +3901,7 @@ function renderWizard() {
       <textarea id="w-reasons" class="txt">${esc((D.loveReasons || []).join('\n'))}</textarea>
     `;
   } else if (step === 2) {
+    D.photos = [...(D.photos || [])].sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`));
     bodyHtml = `
       <h2 class="serif" style="font-size:26px;margin:0 0 8px;">3. Fotos con fecha, hora y ubicación 📸</h2>
       <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
@@ -3645,7 +3918,7 @@ function renderWizard() {
                 <span style="font-size:12px;color:var(--gold);font-weight:700;">✅ Foto #${i + 1} guardada</span>
                 <button type="button" class="btn-ghost" style="padding:3px 9px;font-size:10px;" onclick="removeWizardPhoto(${i})">Eliminar</button>
               </div>
-              ${p.url ? `<img src="${esc(p.url)}" style="width:100%;max-height:180px;object-fit:cover;border-radius:12px;margin-bottom:8px;" />` : ''}
+              ${p.url ? `<img class="wiz-photo-preview" src="${esc(p.url)}" alt="Recuerdo ${i + 1}" />` : ''}
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                 <div>
                   <label class="lbl">Fecha</label>
@@ -3665,13 +3938,15 @@ function renderWizard() {
                   }
                 </div>
               ` : `<div style="font-size:11px;color:var(--ivory-soft);margin-bottom:6px;">ℹ️ Sin coordenadas GPS en esta foto</div>`}
-              <input class="inp" placeholder="Descripción o recuerdo de esta foto..." value="${esc(p.caption || '')}" oninput="D.photos[${i}].caption=this.value;saveDraftLocal();" />
+              <label class="lbl">Descripción o recuerdo de esta foto</label>
+              <textarea class="txt wiz-autogrow" rows="3" placeholder="Escribe todo lo que quieras recordar de este momento..." oninput="D.photos[${i}].caption=this.value;saveDraftLocal();autoGrowTxt(this);">${esc(p.caption || '')}</textarea>
             </div>
           `;
         }).join('')}
       </div>
     `;
   } else if (step === 3) {
+    D.places = [...(D.places || [])].sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`));
     bodyHtml = `
       <h2 class="serif" style="font-size:26px;margin:0 0 8px;">4. Lugares en el mapa 📍</h2>
       <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
@@ -3688,17 +3963,28 @@ function renderWizard() {
         + Guardar este punto en el mapa 📍
       </button>
 
-      ${(D.places || []).map((pl, idx) => `
-        <div class="mimo-card by-sebastian" style="padding:10px 12px;margin-bottom:8px;font-size:12px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>📍 ${esc(pl.title)}</strong>
-            <button type="button" class="btn-ghost" style="padding:3px 8px;font-size:10px;" onclick="removeWizardPlace(${idx})">Quitar</button>
+      ${(D.places || []).map((pl, idx) => {
+        const plDate = normalizeDateOnly(pl.date);
+        const wizMatchingPhotos = (D.photos || []).filter(ph => plDate && normalizeDateOnly(ph.date) === plDate && ph.url);
+        return `
+          <div class="mimo-card by-sebastian" style="padding:10px 12px;margin-bottom:8px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>📍 ${esc(pl.title)}</strong>
+              <button type="button" class="btn-ghost" style="padding:3px 8px;font-size:10px;" onclick="removeWizardPlace(${idx})">Quitar</button>
+            </div>
+            <div style="color:var(--gold);font-size:11px;">
+              📅 ${fmtDate(pl.date, pl.time)} ${wizMatchingPhotos.length > 0 ? `· 📸 ${wizMatchingPhotos.length} ${wizMatchingPhotos.length === 1 ? 'foto unida' : 'fotos unidas'}` : ''}
+            </div>
+            ${wizMatchingPhotos.length > 0 ? `
+              <div style="display:flex;gap:6px;overflow-x:auto;margin:6px 0;">
+                ${wizMatchingPhotos.map(ph => `<img src="${esc(ph.url)}" style="width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--gold);flex-shrink:0;" />`).join('')}
+              </div>
+            ` : ''}
+            <div style="margin-top:3px;">${esc(pl.description)}</div>
+            ${pl.click_message ? `<div style="font-style:italic;color:#fbcfe8;margin-top:3px;">💌 “${esc(pl.click_message)}”</div>` : ''}
           </div>
-          <div style="color:var(--gold);font-size:11px;">📅 ${fmtDate(pl.date, pl.time)}</div>
-          <div style="margin-top:3px;">${esc(pl.description)}</div>
-          ${pl.click_message ? `<div style="font-style:italic;color:#fbcfe8;margin-top:3px;">💌 “${esc(pl.click_message)}”</div>` : ''}
-        </div>
-      `).join('')}
+        `;
+      }).join('')}
     `;
   } else if (step === 4) {
     bodyHtml = `
@@ -3765,6 +4051,7 @@ function renderWizard() {
     </div>
   `;
 
+  $$('.txt').forEach(el => autoGrowTxt(el));
   if (step === 2 && $('#w-photo-files')) {
     $('#w-photo-files').onchange = (e) => handleWizardPhotoFiles(e.target.files);
   }
@@ -3938,7 +4225,7 @@ window.publishApp = async () => {
         if (typeof C.data.draftStep === 'number') step = C.data.draftStep;
       }
       if (rec.length > 0) {
-        D.photos = rec.map(r => {
+        D.photos = sortByDateAsc('recuerdos', rec).map(r => {
           const m = getItemMeta('recuerdos', r);
           return {
             id: r.id,
@@ -3953,7 +4240,7 @@ window.publishApp = async () => {
         });
       }
       if (lug.length > 0) {
-        D.places = lug.map(l => {
+        D.places = sortByDateAsc('lugares', lug).map(l => {
           const m = getItemMeta('lugares', l);
           return {
             id: l.id,
