@@ -38,15 +38,19 @@ const toast = (m, isErr = false) => {
   d.textContent = m;
   document.body.append(d);
   setTimeout(() => d.classList.add('show'), 10);
-  setTimeout(() => { d.classList.remove('show'); setTimeout(() => d.remove(), 300); }, 3200);
+  setTimeout(() => { d.classList.remove('show'); setTimeout(() => d.remove(), 320); }, 3400);
 };
 
 window.closeM = () => {
+  if (pickerMap) {
+    try { pickerMap.remove(); } catch {}
+    pickerMap = null;
+  }
   const m = $('#modal');
   if (m) m.innerHTML = '';
 };
 
-// ---------- Inyección de fuentes, librerías y estilos Mimo Gift ----------
+// ---------- Inyección de fuentes, Leaflet Maps, librerías y estilos Mimo Gift ----------
 function injectAssets() {
   if (!$('#mimo-fonts')) {
     const l = document.createElement('link');
@@ -54,6 +58,23 @@ function injectAssets() {
     l.rel = 'stylesheet';
     l.href = 'https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap';
     document.head.appendChild(l);
+  }
+  if (!$('#leaflet-css')) {
+    const lc = document.createElement('link');
+    lc.id = 'leaflet-css';
+    lc.rel = 'stylesheet';
+    lc.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+    document.head.appendChild(lc);
+  }
+  if (!window.L && !$('#leaflet-js')) {
+    const ls = document.createElement('script');
+    ls.id = 'leaflet-js';
+    ls.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    ls.onload = () => {
+      if (unlocked && currentUser) initMainMap();
+      if (!C?.is_configured && step === 3) initWizardMap();
+    };
+    document.head.appendChild(ls);
   }
   if (!window.confetti && !$('#mimo-confetti-js')) {
     const s = document.createElement('script');
@@ -85,13 +106,13 @@ function injectAssets() {
       --ivory-faint: rgba(253, 246, 238, 0.16);
       --gold: #e5b567;
       --gold-deep: #c9923e;
-      --glass: rgba(38, 8, 12, 0.42);
+      --glass: rgba(38, 8, 12, 0.44);
       --cat-accent: #38bdf8;
-      --cat-border: rgba(56, 189, 248, 0.52);
-      --cat-bg: rgba(12, 42, 74, 0.52);
+      --cat-border: rgba(56, 189, 248, 0.55);
+      --cat-bg: rgba(12, 42, 74, 0.54);
       --seb-accent: #f472b6;
-      --seb-border: rgba(244, 114, 182, 0.52);
-      --seb-bg: rgba(76, 14, 44, 0.52);
+      --seb-border: rgba(244, 114, 182, 0.55);
+      --seb-bg: rgba(76, 14, 44, 0.54);
       --serif: 'Playfair Display', Georgia, serif;
       --sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     }
@@ -122,7 +143,7 @@ function injectAssets() {
     }
 
     #root { position: relative; z-index: 1; }
-    .wrap { max-width: 560px; margin: 0 auto; padding: 18px 16px 110px; }
+    .wrap { max-width: 560px; margin: 0 auto; padding: 18px 16px 115px; }
 
     /* Tipografía editorial */
     .serif { font-family: var(--serif); }
@@ -210,21 +231,21 @@ function injectAssets() {
 
     /* Inputs y formularios */
     .inp, .txt {
-      width: 100%; background: rgba(24, 4, 7, 0.55);
+      width: 100%; background: rgba(24, 4, 7, 0.58);
       border: 1px solid rgba(253, 246, 238, 0.22);
       color: var(--ivory); border-radius: 14px; padding: 12px 14px;
       font-family: var(--sans); font-size: 14px; outline: none;
       margin-bottom: 10px;
     }
     .inp:focus, .txt:focus { border-color: var(--gold); }
-    .txt { min-height: 96px; resize: vertical; }
+    .txt { min-height: 88px; resize: vertical; }
     label.lbl { display: block; font-size: 12px; color: var(--ivory-soft); margin-bottom: 5px; font-weight: 600; }
 
     /* Barra superior y perfil */
     .top-bar {
       position: sticky; top: 10px; z-index: 30;
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      background: rgba(34, 6, 10, 0.76); backdrop-filter: blur(18px);
+      background: rgba(34, 6, 10, 0.78); backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       border: 1px solid rgba(253, 246, 238, 0.16);
       padding: 8px 12px; border-radius: 999px; margin-bottom: 18px;
@@ -303,6 +324,47 @@ function injectAssets() {
     }
     .polaroid-meta { padding: 14px 16px; }
 
+    /* Mapa Interactivo Mimo Gift */
+    .love-map-box {
+      width: 100%; height: 290px; border-radius: 18px; overflow: hidden;
+      border: 1.5px solid rgba(229, 181, 103, 0.42);
+      margin-bottom: 14px; z-index: 2; position: relative;
+      background: #1a0608;
+    }
+    .picker-map-box {
+      width: 100%; height: 215px; border-radius: 16px; overflow: hidden;
+      border: 1.5px solid rgba(229, 181, 103, 0.45);
+      margin-bottom: 10px; z-index: 2; position: relative;
+      background: #1a0608;
+    }
+    .pin-marker {
+      width: 34px; height: 34px; border-radius: 50% 50% 50% 0;
+      transform: rotate(-45deg);
+      display: flex; align-items: center; justify-content: center;
+      border: 2.5px solid #fdf6ee;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.45);
+    }
+    .pin-marker span { transform: rotate(45deg); font-size: 15px; line-height: 1; }
+    .pin-marker.catalina { background: linear-gradient(135deg, #38bdf8, #0284c7); }
+    .pin-marker.sebastian { background: linear-gradient(135deg, #f472b6, #db2777); }
+
+    .leaflet-popup-content-wrapper {
+      background: #2b070b !important;
+      color: #fdf6ee !important;
+      border: 1px solid rgba(229, 181, 103, 0.55) !important;
+      border-radius: 16px !important;
+      box-shadow: 0 12px 28px rgba(0,0,0,0.5) !important;
+    }
+    .leaflet-popup-tip { background: #2b070b !important; }
+    .leaflet-popup-content { margin: 12px 14px !important; font-family: var(--sans) !important; }
+
+    .place-reveal-box {
+      background: rgba(229, 181, 103, 0.12);
+      border: 1px solid rgba(229, 181, 103, 0.45);
+      border-radius: 16px; padding: 14px 16px; margin-bottom: 14px;
+      animation: unfoldLetter 0.35s ease;
+    }
+
     /* Cupones / Vales */
     .vale-ticket {
       position: relative; border-radius: 18px; padding: 18px 18px;
@@ -323,7 +385,7 @@ function injectAssets() {
       padding: 16px 8px; overflow: hidden;
     }
     .btn-no-evasive {
-      transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), left 0.26s ease, top 0.26s ease;
+      transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
       position: relative; z-index: 5;
     }
 
@@ -380,20 +442,20 @@ function injectAssets() {
     /* Modal y Toast */
     .modal-backdrop {
       position: fixed; inset: 0; z-index: 80;
-      background: rgba(14, 2, 4, 0.82); backdrop-filter: blur(10px);
-      display: flex; align-items: center; justify-content: center; padding: 16px;
+      background: rgba(14, 2, 4, 0.84); backdrop-filter: blur(10px);
+      display: flex; align-items: center; justify-content: center; padding: 14px;
     }
     .modal-box {
-      width: 100%; max-width: 480px; max-height: 88vh; overflow-y: auto;
+      width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto;
       background: #2b070b; border: 1px solid rgba(229,181,103,0.35);
-      border-radius: 24px; padding: 22px 20px; position: relative;
+      border-radius: 24px; padding: 20px 18px; position: relative;
     }
     .mimo-toast {
       position: fixed; bottom: 78px; left: 50%; transform: translateX(-50%) translateY(16px);
       background: rgba(253, 246, 238, 0.96); color: #4a0e13;
       padding: 10px 18px; border-radius: 999px; font-weight: 700; font-size: 13px;
       box-shadow: 0 10px 28px rgba(0,0,0,0.4); z-index: 99;
-      opacity: 0; transition: all 0.25s ease; pointer-events: none; text-align: center;
+      opacity: 0; transition: all 0.25s ease; pointer-events: none; text-align: center; max-width: 90vw;
     }
     .mimo-toast.err { background: #fecdd3; color: #881337; }
     .mimo-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
@@ -418,11 +480,7 @@ function injectAssets() {
 let swReg = null;
 async function initPWA() {
   if ('serviceWorker' in navigator) {
-    try {
-      swReg = await navigator.serviceWorker.register('./sw.js');
-    } catch {
-      // Si sw.js no está en el repo aún, funciona sin bloquear la app
-    }
+    try { swReg = await navigator.serviceWorker.register('./sw.js'); } catch {}
   }
 }
 
@@ -434,6 +492,7 @@ async function requestPushPermission() {
   const perm = await Notification.requestPermission();
   if (perm === 'granted') {
     toast('Notificaciones activadas 🔔💌');
+    renderMain();
     return true;
   } else {
     toast('Permiso de notificaciones bloqueado en el navegador', true);
@@ -449,9 +508,7 @@ function triggerLocalNotification(title, body) {
       } else {
         new Notification(title, { body, icon: 'icon-180.png' });
       }
-    } catch (e) {
-      console.warn('Notif:', e);
-    }
+    } catch (e) { console.warn('Notif:', e); }
   }
   if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
 }
@@ -485,7 +542,7 @@ function compressImage(file, maxW = 1280, quality = 0.82) {
   });
 }
 
-// ---------- Capa de datos blindada (Supabase + respaldo meta) ----------
+// ---------- Capa de datos blindada (auto-adapta columnas faltantes en Supabase) ----------
 const DB = {
   async list(t) {
     if (sb) {
@@ -496,23 +553,45 @@ const DB = {
   },
 
   async add(t, r) {
-    const cleanRow = { ...r };
+    const fullRow = { ...r };
     const extraMeta = {
-      created_by: cleanRow.created_by || currentUser || 'sebastian',
-      memory_date: cleanRow.memory_date || cleanRow.date || '',
-      caption: cleanRow.caption || cleanRow.description || cleanRow.title || ''
+      created_by: fullRow.created_by || currentUser || 'sebastian',
+      memory_date: fullRow.memory_date || fullRow.date || '',
+      caption: fullRow.caption || fullRow.description || fullRow.title || '',
+      description: fullRow.description || fullRow.caption || '',
+      lat: fullRow.lat ?? null,
+      lng: fullRow.lng ?? null,
+      click_message: fullRow.click_message || '',
+      maps_url: fullRow.maps_url || ''
     };
+
     if (sb) {
-      let { data, error } = await sb.from(t).insert(cleanRow).select().single();
-      // Si falla por alguna columna opcional no creada en SQL (ej. created_by), reintenta sin columnas extra
-      if (error && (error.code === 'PGRST204' || error.code === '42703' || /column/i.test(error.message))) {
-        const fallbackRow = { ...cleanRow };
-        delete fallbackRow.created_by;
-        delete fallbackRow.memory_date;
-        const retry = await sb.from(t).insert(fallbackRow).select().single();
-        data = retry.data;
-        error = retry.error;
+      let attemptRow = { ...fullRow };
+      // Garantiza compatibilidad si la tabla usa 'title' o 'note' en lugar de 'caption'
+      if (t === 'recuerdos' && !attemptRow.title && attemptRow.caption) {
+        attemptRow.title = attemptRow.caption;
       }
+
+      let data = null;
+      let error = null;
+
+      // Reintenta eliminando automáticamente cualquier columna que no exista en la tabla de Supabase
+      for (let tries = 0; tries < 8; tries++) {
+        const res = await sb.from(t).insert(attemptRow).select().single();
+        data = res.data;
+        error = res.error;
+        if (!error) break;
+
+        const msg = error.message || '';
+        const match = msg.match(/Could not find the '([^']+)' column|column "([^"]+)" of relation/i);
+        const missingCol = match ? (match[1] || match[2]) : null;
+        if (missingCol && Object.prototype.hasOwnProperty.call(attemptRow, missingCol)) {
+          delete attemptRow[missingCol];
+          continue;
+        }
+        break;
+      }
+
       if (error) {
         console.error('Error insertando en ' + t + ':', error);
         throw new Error(`Error en ${t}: ${error.message}`);
@@ -522,7 +601,8 @@ const DB = {
       }
       return { ...data, ...extraMeta };
     }
-    const localItem = { id: uid(), created_at: new Date().toISOString(), ...cleanRow, ...extraMeta };
+
+    const localItem = { id: uid(), created_at: new Date().toISOString(), ...fullRow, ...extraMeta };
     const a = LS('t_' + t) || [];
     a.push(localItem);
     put('t_' + t, a);
@@ -579,7 +659,7 @@ const DB = {
   }
 };
 
-// Guarda metadatos enriquecidos (autor azul/rosa, fecha, etc.) dentro de app_config.data.meta
+// Guarda metadatos completos (autor azul/rosa, fecha, coordenadas, mensaje secreto del pin)
 async function saveItemMeta(table, id, meta) {
   try {
     const curData = (C && C.data) ? { ...C.data } : {};
@@ -597,7 +677,12 @@ function getItemMeta(table, item) {
   return {
     created_by: item.created_by || fromCfg.created_by || 'sebastian',
     memory_date: item.memory_date || item.date || fromCfg.memory_date || '',
-    caption: item.caption || item.description || fromCfg.caption || ''
+    caption: item.caption || fromCfg.caption || item.title || item.description || '',
+    description: item.description || fromCfg.description || item.note || '',
+    lat: item.lat ?? fromCfg.lat ?? null,
+    lng: item.lng ?? fromCfg.lng ?? null,
+    click_message: item.click_message || fromCfg.click_message || '',
+    maps_url: item.maps_url || fromCfg.maps_url || ''
   };
 }
 
@@ -614,6 +699,10 @@ let isPublishing = false;
 let missCooldown = false;
 let bgAudio = null;
 let isPlaying = false;
+let mainMap = null;
+let pickerMap = null;
+let wizardMap = null;
+let selectedPlaceIdx = null;
 
 let state = {
   recuerdos: [],
@@ -636,7 +725,7 @@ const defaultDraft = {
     'Tu forma tan única y bonita de ver la vida'
   ],
   photos: [], // { file?, url?, caption, date }
-  places: [], // { title, description, date, maps_url }
+  places: [], // { title, description, date, lat, lng, click_message }
   vales: [
     { title: 'Vale por una cena romántica', description: 'Tú eliges el lugar o yo cocino tu plato favorito.' },
     { title: 'Vale por un masaje relajante', description: 'Sin límite de tiempo y con cero afanes.' },
@@ -647,23 +736,20 @@ const defaultDraft = {
   yesText: 'Sí, acepto ❤️'
 };
 
-let D = { ...defaultDraft, ...(LS('mimo_draft_v2') || {}) };
+let D = { ...defaultDraft, ...(LS('mimo_draft_v3') || {}) };
 const saveDraft = () => {
-  // Nunca guardamos File objects ni base64 pesado en localStorage
   const safeCopy = {
     ...D,
     photos: (D.photos || []).map(p => ({ url: p.url || '', caption: p.caption || '', date: p.date || '' }))
   };
-  put('mimo_draft_v2', safeCopy);
+  put('mimo_draft_v3', safeCopy);
 };
 
 // ---------- Audio de fondo continuo ----------
 function setupAudio(url) {
   if (!url) return;
   if (bgAudio && bgAudio.src === url) return;
-  if (bgAudio) {
-    bgAudio.pause();
-  }
+  if (bgAudio) bgAudio.pause();
   bgAudio = new Audio(url);
   bgAudio.loop = true;
   bgAudio.preload = 'auto';
@@ -693,20 +779,15 @@ function playMusicNow() {
   const url = C?.data?.songUrl || D.songUrl;
   if (!url) return;
   setupAudio(url);
-  if (bgAudio) {
-    bgAudio.play().catch(err => console.warn('Autoplay diferido:', err));
-  }
+  if (bgAudio) bgAudio.play().catch(err => console.warn('Autoplay diferido:', err));
 }
 
 window.toggleMusic = () => {
   const url = C?.data?.songUrl || D.songUrl;
   if (!url) { toast('No hay canción configurada aún'); return; }
   setupAudio(url);
-  if (bgAudio.paused) {
-    bgAudio.play().catch(() => toast('Toca de nuevo para reproducir'));
-  } else {
-    bgAudio.pause();
-  }
+  if (bgAudio.paused) bgAudio.play().catch(() => toast('Toca de nuevo para reproducir'));
+  else bgAudio.pause();
 };
 
 window.seekMusic = (e) => {
@@ -776,7 +857,7 @@ function initScrollReveal() {
         obs.unobserve(entry.target);
       }
     });
-  }, { threshold: 0.1 });
+  }, { threshold: 0.08 });
   els.forEach(el => obs.observe(el));
 }
 
@@ -848,7 +929,6 @@ function renderLockScreen() {
 
   $('#unlock-form').onsubmit = async (e) => {
     e.preventDefault();
-    // Inicia reproducción de audio dentro del gesto directo del usuario (requisito Safari iOS)
     playMusicNow();
 
     const val = ($('#pin-input').value || '').trim();
@@ -856,11 +936,8 @@ function renderLockScreen() {
     const h = await hashPin(val);
     if (!C?.access_pin || h === C.access_pin) {
       unlocked = true;
-      if (currentUser) {
-        renderMain();
-      } else {
-        renderProfileSelector();
-      }
+      if (currentUser) renderMain();
+      else renderProfileSelector();
     } else {
       const box = $('.mimo-card');
       box.classList.remove('shake');
@@ -912,6 +989,124 @@ window.selectProfile = (who) => {
   renderMain();
 };
 
+// ---------- Renderizado del Mapa Principal Interactivo ----------
+function createPinIcon(isCat) {
+  if (!window.L) return null;
+  return window.L.divIcon({
+    className: '',
+    html: `<div class="pin-marker ${isCat ? 'catalina' : 'sebastian'}"><span>${isCat ? '💙' : '🩷'}</span></div>`,
+    iconSize: [34, 34],
+    iconAnchor: [17, 34],
+    popupAnchor: [0, -34]
+  });
+}
+
+function initMainMap() {
+  const el = $('#main-love-map');
+  if (!el || !window.L) return;
+  if (mainMap) {
+    try { mainMap.remove(); } catch {}
+    mainMap = null;
+  }
+
+  const his = C?.data?.his || 'Sebastian';
+  const her = C?.data?.her || 'Catalina';
+
+  mainMap = window.L.map(el, { zoomControl: true }).setView([4.6533, -74.0836], 11);
+  window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; OpenStreetMap'
+  }).addTo(mainMap);
+
+  const bounds = [];
+  state.lugares.forEach((l, idx) => {
+    const meta = getItemMeta('lugares', l);
+    const lat = parseFloat(meta.lat);
+    const lng = parseFloat(meta.lng);
+    if (!isNaN(lat) && !isNaN(lng)) {
+      const isCatItem = meta.created_by === 'catalina';
+      const marker = window.L.marker([lat, lng], { icon: createPinIcon(isCatItem) }).addTo(mainMap);
+      const msgText = meta.click_message || meta.description || l.description || '';
+      const dateStr = fmtDate(meta.memory_date || l.created_at);
+      marker.bindPopup(`
+        <div style="min-width:190px;max-width:240px;">
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:#e5b567;font-weight:700;">
+            ${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`} · ${esc(dateStr)}
+          </div>
+          <div style="font-family:'Playfair Display',serif;font-size:16px;font-weight:700;margin:3px 0 5px;">
+            📍 ${esc(l.title)}
+          </div>
+          ${meta.description ? `<div style="font-size:12px;opacity:0.88;margin-bottom:6px;">${esc(meta.description)}</div>` : ''}
+          ${msgText ? `<div style="background:rgba(229,181,103,0.18);border-left:2px solid #e5b567;padding:6px 8px;border-radius:6px;font-size:12px;font-style:italic;">“${esc(msgText)}”</div>` : ''}
+        </div>
+      `);
+      marker.on('click', () => {
+        selectedPlaceIdx = idx;
+        renderSelectedPlaceCard();
+      });
+      bounds.push([lat, lng]);
+    }
+  });
+
+  if (bounds.length === 1) {
+    mainMap.setView(bounds[0], 15);
+  } else if (bounds.length > 1) {
+    mainMap.fitBounds(bounds, { padding: [36, 36] });
+  }
+}
+
+function renderSelectedPlaceCard() {
+  const box = $('#selected-place-card');
+  if (!box) return;
+  if (selectedPlaceIdx === null || !state.lugares[selectedPlaceIdx]) {
+    box.innerHTML = '';
+    return;
+  }
+  const l = state.lugares[selectedPlaceIdx];
+  const meta = getItemMeta('lugares', l);
+  const isCatItem = meta.created_by === 'catalina';
+  const his = C?.data?.his || 'Sebastian';
+  const her = C?.data?.her || 'Catalina';
+  const hasCoords = !isNaN(parseFloat(meta.lat)) && !isNaN(parseFloat(meta.lng));
+  const mapsLink = meta.maps_url || (hasCoords
+    ? `https://www.google.com/maps?q=${meta.lat},${meta.lng}`
+    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.title || '')}`);
+
+  box.innerHTML = `
+    <div class="place-reveal-box ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+        <span style="font-size:11px;color:var(--gold);font-weight:700;">📅 ${fmtDate(meta.memory_date || l.created_at)}</span>
+        <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
+      </div>
+      <h3 class="serif" style="font-size:20px;margin:0 0 6px;">📍 ${esc(l.title)}</h3>
+      ${meta.description ? `<p style="margin:0 0 10px;font-size:13px;line-height:1.5;color:var(--ivory);"><strong>Lo que sucedió:</strong> ${esc(meta.description)}</p>` : ''}
+      ${meta.click_message ? `
+        <div style="background:rgba(253,246,238,0.1);border-radius:12px;padding:10px 12px;margin-bottom:10px;border-left:3px solid var(--gold);">
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold);font-weight:700;margin-bottom:3px;">💌 Mensaje especial de este lugar</div>
+          <div class="serif italic" style="font-size:15px;color:var(--ivory);">“${esc(meta.click_message)}”</div>
+        </div>
+      ` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <button class="btn-ghost" style="padding:5px 11px;font-size:11px;" onclick="selectedPlaceIdx=null;renderSelectedPlaceCard();">Cerrar detalle</button>
+        <a href="${esc(mapsLink)}" target="_blank" rel="noopener" class="btn-ivory" style="padding:6px 13px;font-size:11px;text-decoration:none;">Abrir en Maps ↗</a>
+      </div>
+    </div>
+  `;
+}
+
+window.focusPlaceOnMap = (idx) => {
+  selectedPlaceIdx = idx;
+  renderSelectedPlaceCard();
+  const l = state.lugares[idx];
+  if (!l) return;
+  const meta = getItemMeta('lugares', l);
+  const lat = parseFloat(meta.lat);
+  const lng = parseFloat(meta.lng);
+  if (mainMap && !isNaN(lat) && !isNaN(lng)) {
+    mainMap.flyTo([lat, lng], 16, { duration: 1.1 });
+    $('#main-love-map')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+};
+
 // ============================================================================
 // PANTALLA 3: EXPERIENCIA PRINCIPAL MIMO GIFT + DIARIO DE AMOR
 // ============================================================================
@@ -926,18 +1121,14 @@ function renderMain() {
   const activeReason = reasons[loveIdx % reasons.length];
 
   const isCat = currentUser === 'catalina';
-  const meName = isCat ? her : his;
   const partnerName = isCat ? his : her;
 
-  // Último "Te extraño" recibido
   const beats = cfgData.heartbeats || [];
   const lastReceived = [...beats].reverse().find(b => b.from !== currentUser);
 
-  // Detectar si está en Safari sin instalar como PWA
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   const notifGranted = ('Notification' in window) && Notification.permission === 'granted';
 
-  // Botón No mensajes
   const noMsgs = [
     '¿Segura? 🥺',
     'Piénsalo bien 😭',
@@ -1101,6 +1292,42 @@ function renderMain() {
         </div>
       </section>
 
+      <!-- Mapa Interactivo de Lugares Especiales -->
+      <section class="mimo-card reveal">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
+          <div>
+            <div class="micro">Mapa Interactivo</div>
+            <h2 class="serif" style="font-size:24px;margin:4px 0 0;">Nuestros lugares</h2>
+          </div>
+          <button class="btn-ivory" style="padding:9px 15px;font-size:12px;" onclick="openAddPlaceModal()">+ Añadir punto</button>
+        </div>
+        <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 12px;">
+          Toca cualquier pin en el mapa para leer la historia y el mensaje secreto de ese sitio 📍
+        </p>
+
+        <div id="main-love-map" class="love-map-box"></div>
+        <div id="selected-place-card"></div>
+
+        ${state.lugares.length === 0 ? `
+          <p style="font-size:13px;color:var(--ivory-soft);text-align:center;padding:8px 0;">
+            Aún no hay puntos marcados. Pulsa <b>"+ Añadir punto"</b> para marcar su primer lugar 📍
+          </p>
+        ` : state.lugares.map((l, idx) => {
+          const meta = getItemMeta('lugares', l);
+          const isCatItem = meta.created_by === 'catalina';
+          return `
+            <div class="mimo-card ${isCatItem ? 'by-catalina' : 'by-sebastian'}" style="padding:14px 16px;margin-bottom:10px;cursor:pointer;" onclick="focusPlaceOnMap(${idx})">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+                <strong style="font-size:15px;">📍 ${esc(l.title)}</strong>
+                <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
+              </div>
+              <div style="font-size:11px;color:var(--gold);margin-bottom:4px;">📅 ${fmtDate(meta.memory_date || l.created_at)}</div>
+              <p style="margin:0;font-size:13px;color:var(--ivory-soft);line-height:1.45;">${esc(meta.description || l.description || '')}</p>
+            </div>
+          `;
+        }).join('')}
+      </section>
+
       <!-- Cartas y Notas del Diario -->
       <section class="mimo-card reveal">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
@@ -1131,40 +1358,6 @@ function renderMain() {
         }).join('')}
       </section>
 
-      <!-- Lugares Especiales -->
-      <section class="mimo-card reveal">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
-          <div>
-            <div class="micro">Mapa de Recuerdos</div>
-            <h2 class="serif" style="font-size:24px;margin:4px 0 0;">Nuestros lugares</h2>
-          </div>
-          <button class="btn-ivory" style="padding:9px 15px;font-size:12px;" onclick="openAddPlaceModal()">+ Añadir lugar</button>
-        </div>
-
-        ${state.lugares.length === 0 ? `
-          <p style="font-size:13px;color:var(--ivory-soft);text-align:center;padding:12px 0;">
-            Agrega ese café, mirador o rincón especial de ustedes 📍
-          </p>
-        ` : state.lugares.map(l => {
-          const meta = getItemMeta('lugares', l);
-          const isCatItem = meta.created_by === 'catalina';
-          const mapsLink = l.maps_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.title || '')}`;
-          return `
-            <div class="mimo-card ${isCatItem ? 'by-catalina' : 'by-sebastian'}" style="padding:16px;margin-bottom:12px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-                <strong style="font-size:16px;">📍 ${esc(l.title)}</strong>
-                <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
-              </div>
-              <p style="margin:0 0 10px;font-size:13px;color:var(--ivory-soft);line-height:1.5;">${esc(l.description || l.note || '')}</p>
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:11px;color:var(--gold);">${fmtDate(meta.memory_date || l.created_at)}</span>
-                <a href="${esc(mapsLink)}" target="_blank" rel="noopener" class="btn-ghost" style="padding:6px 12px;font-size:11px;text-decoration:none;">Ver en mapa ↗</a>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </section>
-
       <!-- Cuponera de Vales de Amor -->
       <section class="mimo-card reveal">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;">
@@ -1185,7 +1378,7 @@ function renderMain() {
                 <strong class="serif" style="font-size:18px;">🎟️ ${esc(v.title)}</strong>
                 <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
               </div>
-              <p style="margin:0 0 12px;font-size:13px;color:var(--ivory-soft);line-height:1.5;">${esc(v.description || v.desc || '')}</p>
+              <p style="margin:0 0 12px;font-size:13px;color:var(--ivory-soft);line-height:1.5;">${esc(meta.description || v.description || '')}</p>
               ${used
                 ? `<span class="vale-stamp">CANJEADO ✨</span>`
                 : `<button class="btn-gold" onclick="redeemVale('${esc(v.id)}')">Canjear este vale ✨</button>`
@@ -1233,6 +1426,7 @@ function renderMain() {
         </blockquote>
         <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
           <button class="btn-ivory" onclick="openAddPhotoModal()">+ Añadir recuerdo</button>
+          <button class="btn-ghost" onclick="openAddPlaceModal()">+ Añadir lugar</button>
           <button class="btn-ghost" onclick="openAddValeModal()">+ Nuevo vale</button>
         </div>
       </section>
@@ -1250,6 +1444,10 @@ function renderMain() {
   startLiveCounter(counterStart);
   initScrollReveal();
   bindEvasiveNoButton();
+  setTimeout(() => {
+    initMainMap();
+    renderSelectedPlaceCard();
+  }, 60);
 }
 
 // ---------- Lógica del botón "No" evasivo (iPhone + PC) ----------
@@ -1273,9 +1471,7 @@ function bindEvasiveNoButton() {
     noAttempts += 1;
 
     const msgBox = $('#no-msg-box');
-    if (msgBox) {
-      msgBox.textContent = noMsgs[(noAttempts - 1) % noMsgs.length];
-    }
+    if (msgBox) msgBox.textContent = noMsgs[(noAttempts - 1) % noMsgs.length];
 
     const btnYes = $('#btn-yes');
     if (btnYes) {
@@ -1299,9 +1495,7 @@ function bindEvasiveNoButton() {
 }
 
 window.acceptProposal = async () => {
-  if (window.confetti) {
-    window.confetti({ particleCount: 130, spread: 80, origin: { y: 0.6 } });
-  }
+  if (window.confetti) window.confetti({ particleCount: 130, spread: 80, origin: { y: 0.6 } });
   if (navigator.vibrate) navigator.vibrate([120, 60, 180]);
   const nowIso = new Date().toISOString();
   try {
@@ -1314,23 +1508,14 @@ window.acceptProposal = async () => {
 };
 
 // ---------- Interacciones de Carta, Razones y Vales ----------
-window.toggleLetter = (open) => {
-  letterOpen = open;
-  renderMain();
-};
-
-window.nextLoveReason = () => {
-  loveIdx += 1;
-  renderMain();
-};
+window.toggleLetter = (open) => { letterOpen = open; renderMain(); };
+window.nextLoveReason = () => { loveIdx += 1; renderMain(); };
 
 window.redeemVale = async (id) => {
   try {
     await DB.upd('vales', id, { redeemed: true });
     state.vales = await DB.list('vales');
-    if (window.confetti) {
-      window.confetti({ particleCount: 80, spread: 65, origin: { y: 0.7 } });
-    }
+    if (window.confetti) window.confetti({ particleCount: 80, spread: 65, origin: { y: 0.7 } });
     toast('¡Vale canjeado con éxito! ✨🎟️');
     renderMain();
   } catch (e) {
@@ -1355,13 +1540,7 @@ window.sendQuickBeat = async (message) => {
   try {
     const curData = (C && C.data) ? { ...C.data } : {};
     const beats = Array.isArray(curData.heartbeats) ? [...curData.heartbeats] : [];
-    beats.push({
-      id: uid(),
-      from: sender,
-      message,
-      at: new Date().toISOString()
-    });
-    // Conserva los últimos 30 latidos
+    beats.push({ id: uid(), from: sender, message, at: new Date().toISOString() });
     curData.heartbeats = beats.slice(-30);
     await DB.setCfg({ data: curData });
     if (navigator.vibrate) navigator.vibrate([70, 40, 70]);
@@ -1402,7 +1581,7 @@ window.openMissYouModal = () => {
   `;
 };
 
-// ---------- Modales Colaborativos (Subir Foto, Vale, Nota, Lugar, Lightbox) ----------
+// ---------- Modales Colaborativos (Subir Foto, Punto en el Mapa, Vale, Nota, Lightbox) ----------
 window.openAddPhotoModal = () => {
   const isCat = currentUser === 'catalina';
   $('#modal').innerHTML = `
@@ -1443,6 +1622,7 @@ window.openAddPhotoModal = () => {
       await DB.add('recuerdos', {
         url: publicUrl,
         caption: cap,
+        title: cap,
         memory_date: mDate,
         created_by: currentUser || 'sebastian'
       });
@@ -1484,6 +1664,128 @@ window.openLightbox = (idx) => {
       </div>
     </div>
   `;
+};
+
+// Modal para añadir un punto en el mapa con fecha, historia y mensaje secreto al darle clic
+window.openAddPlaceModal = () => {
+  const isCat = currentUser === 'catalina';
+  let pickedLat = 4.6533;
+  let pickedLng = -74.0836;
+  let pickerMarker = null;
+
+  $('#modal').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
+      <div class="modal-box">
+        <span class="author-badge ${isCat ? 'catalina' : 'sebastian'}" style="margin-bottom:8px;">
+          ${isCat ? '💙 Punto Azul de Catalina' : '🩷 Punto Rosa de Sebastian'}
+        </span>
+        <h3 class="serif" style="font-size:23px;margin:4px 0 8px;">Marcar lugar en el mapa 📍</h3>
+        <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 8px;">
+          Toca el mapa para ubicar el pin exacto o usa tu ubicación actual
+        </p>
+
+        <div id="picker-love-map" class="picker-map-box"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;">
+          <span id="picked-coords-lbl" style="font-size:11px;color:var(--gold);">📍 4.6533, -74.0836</span>
+          <button type="button" id="btn-geo-now" class="btn-ghost" style="padding:5px 11px;font-size:11px;">📡 Mi ubicación</button>
+        </div>
+
+        <form id="add-place-form">
+          <label class="lbl">Nombre del sitio</label>
+          <input id="place-title" class="inp" placeholder="Ej: Mirador donde vimos el atardecer" required />
+          <label class="lbl">Fecha</label>
+          <input id="place-date" class="inp" type="date" value="${new Date().toISOString().slice(0, 10)}" required />
+          <label class="lbl">¿Qué sucedió en este lugar?</label>
+          <textarea id="place-desc" class="txt" style="min-height:68px;" placeholder="Cuenta la historia de lo que vivimos allí..." required></textarea>
+          <label class="lbl">💌 Mensaje secreto al darle clic al pin en el mapa</label>
+          <textarea id="place-msg" class="txt" style="min-height:68px;" placeholder="Escribe una dedicatoria que aparecerá cuando toque este punto..." required></textarea>
+
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
+            <button type="button" class="btn-ghost" onclick="closeM()">Cancelar</button>
+            <button id="btn-save-place" type="submit" class="btn-ivory">Guardar en el mapa 📍</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+
+  setTimeout(() => {
+    const mapEl = $('#picker-love-map');
+    if (mapEl && window.L) {
+      pickerMap = window.L.map(mapEl).setView([pickedLat, pickedLng], 13);
+      window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(pickerMap);
+
+      const updatePin = (lat, lng) => {
+        pickedLat = Number(lat.toFixed(6));
+        pickedLng = Number(lng.toFixed(6));
+        const lbl = $('#picked-coords-lbl');
+        if (lbl) lbl.textContent = `📍 ${pickedLat}, ${pickedLng}`;
+        if (pickerMarker) {
+          pickerMarker.setLatLng([pickedLat, pickedLng]);
+        } else {
+          pickerMarker = window.L.marker([pickedLat, pickedLng], { icon: createPinIcon(isCat) }).addTo(pickerMap);
+        }
+      };
+
+      updatePin(pickedLat, pickedLng);
+      pickerMap.on('click', (e) => updatePin(e.latlng.lat, e.latlng.lng));
+
+      const geoBtn = $('#btn-geo-now');
+      if (geoBtn) {
+        geoBtn.onclick = () => {
+          if (!navigator.geolocation) return toast('Tu navegador no soporta GPS', true);
+          geoBtn.textContent = 'Buscando...';
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              geoBtn.textContent = '📡 Mi ubicación';
+              updatePin(pos.coords.latitude, pos.coords.longitude);
+              pickerMap.setView([pos.coords.latitude, pos.coords.longitude], 16);
+            },
+            () => {
+              geoBtn.textContent = '📡 Mi ubicación';
+              toast('No se pudo obtener ubicación GPS; toca directo en el mapa', true);
+            }
+          );
+        };
+      }
+    }
+  }, 50);
+
+  $('#add-place-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('#btn-save-place');
+    btn.disabled = true;
+    btn.textContent = 'Guardando...';
+    try {
+      const title = $('#place-title').value.trim();
+      const desc = $('#place-desc').value.trim();
+      const msg = $('#place-msg').value.trim();
+      const mDate = $('#place-date').value;
+      const gMaps = `https://www.google.com/maps?q=${pickedLat},${pickedLng}`;
+
+      await DB.add('lugares', {
+        title,
+        description: desc,
+        maps_url: gMaps,
+        lat: pickedLat,
+        lng: pickedLng,
+        click_message: msg,
+        memory_date: mDate,
+        created_by: currentUser || 'sebastian'
+      });
+      state.lugares = await DB.list('lugares');
+      selectedPlaceIdx = state.lugares.length - 1;
+      toast('¡Punto añadido al mapa! 📍✨');
+      closeM();
+      renderMain();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Guardar en el mapa 📍';
+      toast(err.message, true);
+    }
+  };
 };
 
 window.openAddValeModal = () => {
@@ -1573,55 +1875,6 @@ window.openAddCartaModal = () => {
   };
 };
 
-window.openAddPlaceModal = () => {
-  const isCat = currentUser === 'catalina';
-  $('#modal').innerHTML = `
-    <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
-      <div class="modal-box">
-        <span class="author-badge ${isCat ? 'catalina' : 'sebastian'}" style="margin-bottom:8px;">
-          ${isCat ? '💙 Lugar Azul de Catalina' : '🩷 Lugar Rosa de Sebastian'}
-        </span>
-        <h3 class="serif" style="font-size:24px;margin:4px 0 12px;">Añadir lugar especial 📍</h3>
-        <form id="add-place-form">
-          <label class="lbl">Nombre del lugar</label>
-          <input id="place-title" class="inp" placeholder="Ej: Mirador de La Calera" required />
-          <label class="lbl">Fecha</label>
-          <input id="place-date" class="inp" type="date" value="${new Date().toISOString().slice(0, 10)}" required />
-          <label class="lbl">¿Qué vivimos ahí?</label>
-          <textarea id="place-desc" class="txt" placeholder="Nuestro recuerdo en ese lugar..." required></textarea>
-          <label class="lbl">Enlace de Google Maps (opcional)</label>
-          <input id="place-url" class="inp" placeholder="https://maps.google.com/..." />
-          <div style="display:flex;gap:8px;justify-content:flex-end;">
-            <button type="button" class="btn-ghost" onclick="closeM()">Cancelar</button>
-            <button id="btn-save-place" type="submit" class="btn-ivory">Guardar lugar 📍</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  `;
-  $('#add-place-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = $('#btn-save-place');
-    btn.disabled = true;
-    try {
-      await DB.add('lugares', {
-        title: $('#place-title').value.trim(),
-        description: $('#place-desc').value.trim(),
-        maps_url: $('#place-url').value.trim(),
-        memory_date: $('#place-date').value,
-        created_by: currentUser || 'sebastian'
-      });
-      state.lugares = await DB.list('lugares');
-      toast('¡Lugar añadido! 📍');
-      closeM();
-      renderMain();
-    } catch (err) {
-      btn.disabled = false;
-      toast(err.message, true);
-    }
-  };
-};
-
 window.openAddReasonModal = () => {
   $('#modal').innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
@@ -1690,9 +1943,7 @@ window.openEditSettings = () => {
     try {
       let songUrl = $('#edit-song-url').value.trim();
       const audioFile = $('#edit-song-file').files[0];
-      if (audioFile) {
-        songUrl = await DB.up('audio', audioFile);
-      }
+      if (audioFile) songUrl = await DB.up('audio', audioFile);
       const curData = { ...(C?.data || {}), letter: $('#edit-letter').value.trim(), songTitle: $('#edit-song-title').value.trim(), songUrl };
       await DB.setCfg({ data: curData });
       toast('¡Configuración actualizada! ✨');
@@ -1706,10 +1957,64 @@ window.openEditSettings = () => {
 };
 
 // ============================================================================
-// PANTALLA 4: ASISTENTE DE CONFIGURACIÓN INICIAL (SI is_configured = FALSE)
+// PANTALLA 4: ASISTENTE DE CONFIGURACIÓN INICIAL (7 PASOS CON MAPA)
 // ============================================================================
+let wizLat = 4.6533;
+let wizLng = -74.0836;
+let wizMarker = null;
+
+function initWizardMap() {
+  const el = $('#wiz-love-map');
+  if (!el || !window.L) return;
+  if (wizardMap) {
+    try { wizardMap.remove(); } catch {}
+    wizardMap = null;
+  }
+  wizardMap = window.L.map(el).setView([wizLat, wizLng], 12);
+  window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; OpenStreetMap'
+  }).addTo(wizardMap);
+
+  const setWizPin = (lat, lng) => {
+    wizLat = Number(lat.toFixed(6));
+    wizLng = Number(lng.toFixed(6));
+    const lbl = $('#wiz-coords-lbl');
+    if (lbl) lbl.textContent = `📍 ${wizLat}, ${wizLng}`;
+    if (wizMarker) wizMarker.setLatLng([wizLat, wizLng]);
+    else wizMarker = window.L.marker([wizLat, wizLng], { icon: createPinIcon(false) }).addTo(wizardMap);
+  };
+
+  setWizPin(wizLat, wizLng);
+  wizardMap.on('click', (e) => setWizPin(e.latlng.lat, e.latlng.lng));
+
+  // Dibujar pines ya añadidos en el wizard
+  (D.places || []).forEach(pl => {
+    if (pl.lat && pl.lng) {
+      window.L.marker([pl.lat, pl.lng], { icon: createPinIcon(false) })
+        .addTo(wizardMap)
+        .bindPopup(`<b>${esc(pl.title)}</b><br>${esc(pl.click_message || '')}`);
+    }
+  });
+}
+
+window.addWizardPlace = () => {
+  const title = ($('#wiz-place-title')?.value || '').trim();
+  const date = $('#wiz-place-date')?.value || D.startDate;
+  const description = ($('#wiz-place-desc')?.value || '').trim();
+  const click_message = ($('#wiz-place-msg')?.value || '').trim();
+  if (!title) {
+    toast('Escribe el nombre del lugar primero 📍', true);
+    return;
+  }
+  D.places = D.places || [];
+  D.places.push({ title, date, description, click_message, lat: wizLat, lng: wizLng });
+  saveDraft();
+  toast('Punto añadido al mapa 📍✨');
+  renderWizard();
+};
+
 function renderWizard() {
-  const totalSteps = 6;
+  const totalSteps = 7;
   const pct = Math.round(((step + 1) / totalSteps) * 100);
 
   let bodyHtml = '';
@@ -1727,7 +2032,7 @@ function renderWizard() {
     bodyHtml = `
       <h2 class="serif" style="font-size:26px;margin:0 0 12px;">2. Carta del sobre privado 💌</h2>
       <label class="lbl">Escribe la carta que abrirá al romper el sello de lacre</label>
-      <textarea id="w-letter" class="txt" style="min-height:160px;" placeholder="Escribe aquí tu carta para ella...">${esc(D.letter)}</textarea>
+      <textarea id="w-letter" class="txt" style="min-height:150px;" placeholder="Escribe aquí tu carta para ella...">${esc(D.letter)}</textarea>
       <label class="lbl">Lo que más amas de ella (una razón por línea)</label>
       <textarea id="w-reasons" class="txt">${esc((D.loveReasons || []).join('\n'))}</textarea>
     `;
@@ -1750,7 +2055,36 @@ function renderWizard() {
     `;
   } else if (step === 3) {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">4. Canción de fondo ♪</h2>
+      <h2 class="serif" style="font-size:26px;margin:0 0 8px;">4. Lugares en el mapa 📍</h2>
+      <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
+        Toca el mapa para ubicar el punto, escribe qué pasó allí y el mensaje secreto al darle clic.
+      </p>
+      <div id="wiz-love-map" class="picker-map-box"></div>
+      <div id="wiz-coords-lbl" style="font-size:11px;color:var(--gold);margin-bottom:8px;">📍 ${wizLat}, ${wizLng}</div>
+
+      <input id="wiz-place-title" class="inp" placeholder="Nombre del lugar (Ej: Café donde nos vimos)" />
+      <input id="wiz-place-date" class="inp" type="date" value="${esc(D.startDate)}" />
+      <textarea id="wiz-place-desc" class="txt" style="min-height:62px;" placeholder="Lo que sucedió en este lugar..."></textarea>
+      <textarea id="wiz-place-msg" class="txt" style="min-height:62px;" placeholder="💌 Mensaje especial cuando se le dé clic en el sitio..."></textarea>
+      <button type="button" class="btn-gold" style="width:100%;justify-content:center;margin-bottom:12px;" onclick="addWizardPlace()">
+        + Guardar este punto en el mapa 📍
+      </button>
+
+      ${(D.places || []).map((pl, idx) => `
+        <div class="mimo-card by-sebastian" style="padding:10px 12px;margin-bottom:8px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>📍 ${esc(pl.title)}</strong>
+            <button type="button" class="btn-ghost" style="padding:3px 8px;font-size:10px;" onclick="D.places.splice(${idx},1);saveDraft();renderWizard();">Quitar</button>
+          </div>
+          <div style="color:var(--gold);font-size:11px;">📅 ${fmtDate(pl.date)}</div>
+          <div style="margin-top:3px;">${esc(pl.description)}</div>
+          ${pl.click_message ? `<div style="font-style:italic;color:#fbcfe8;margin-top:3px;">💌 “${esc(pl.click_message)}”</div>` : ''}
+        </div>
+      `).join('')}
+    `;
+  } else if (step === 4) {
+    bodyHtml = `
+      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">5. Canción de fondo ♪</h2>
       <label class="lbl">Título de la canción</label>
       <input id="w-song-title" class="inp" value="${esc(D.songTitle)}" />
       <label class="lbl">Sube un archivo MP3 / M4A (hasta 15 MB)</label>
@@ -1758,9 +2092,9 @@ function renderWizard() {
       <label class="lbl">O pega el enlace directo al archivo .mp3</label>
       <input id="w-song-url" class="inp" placeholder="https://.../cancion.mp3" value="${esc(D.songUrl)}" />
     `;
-  } else if (step === 4) {
+  } else if (step === 5) {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">5. Vales de amor iniciales 🎟️</h2>
+      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">6. Vales de amor iniciales 🎟️</h2>
       <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">Luego ambos podrán crear más vales desde la app.</p>
       <div id="w-vales-list">
         ${(D.vales || []).map((v, i) => `
@@ -1772,13 +2106,13 @@ function renderWizard() {
       </div>
       <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:''});saveDraft();renderWizard();">+ Añadir otro vale</button>
     `;
-  } else if (step === 5) {
+  } else if (step === 6) {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">6. Clave secreta y Publicar 🔒</h2>
+      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">7. Clave secreta y Publicar 🔒</h2>
       <label class="lbl">Pregunta final</label>
       <input id="w-question" class="inp" value="${esc(D.question)}" />
       <label class="lbl">Asigna la clave secreta para entrar a la app</label>
-      <input id="w-pin" class="inp" type="text" placeholder="Ej: 1402 o nuestra palabra" required />
+      <input id="w-pin" class="inp" type="text" placeholder="Ej: 0417" required />
       <label class="lbl">Pista de la clave</label>
       <input id="w-hint" class="inp" value="${esc(D.pinHint)}" />
       <div id="publish-progress" style="font-size:13px;color:var(--gold);margin:10px 0;font-weight:600;"></div>
@@ -1812,11 +2146,12 @@ function renderWizard() {
   if (step === 2 && $('#w-photo-files')) {
     $('#w-photo-files').onchange = (e) => {
       const files = [...e.target.files];
-      files.forEach(f => {
-        D.photos.push({ file: f, url: '', date: D.startDate, caption: '' });
-      });
+      files.forEach(f => D.photos.push({ file: f, url: '', date: D.startDate, caption: '' }));
       renderWizard();
     };
+  }
+  if (step === 3) {
+    setTimeout(initWizardMap, 50);
   }
 }
 
@@ -1828,7 +2163,7 @@ function captureWizardStep() {
   } else if (step === 1) {
     D.letter = $('#w-letter')?.value || '';
     D.loveReasons = ($('#w-reasons')?.value || '').split('\n').map(s => s.trim()).filter(Boolean);
-  } else if (step === 3) {
+  } else if (step === 4) {
     D.songTitle = ($('#w-song-title')?.value || 'Nuestra canción').trim();
     const u = ($('#w-song-url')?.value || '').trim();
     if (/youtube\.com|youtu\.be/i.test(u)) {
@@ -1838,7 +2173,7 @@ function captureWizardStep() {
     }
     const af = $('#w-song-file')?.files?.[0];
     if (af) D.songFile = af;
-  } else if (step === 5) {
+  } else if (step === 6) {
     D.question = ($('#w-question')?.value || '¿Quieres ser mi novia?').trim();
     D.pinHint = ($('#w-hint')?.value || '').trim();
   }
@@ -1847,7 +2182,7 @@ function captureWizardStep() {
 
 window.wizardNav = (dir) => {
   captureWizardStep();
-  step = Math.max(0, Math.min(5, step + dir));
+  step = Math.max(0, Math.min(6, step + dir));
   renderWizard();
 };
 
@@ -1870,29 +2205,49 @@ window.publishApp = async () => {
     // 1. Subir canción si seleccionó archivo
     let finalSongUrl = D.songUrl || '';
     if (D.songFile) {
-      if (prog) prog.textContent = '1/4 Subiendo canción de fondo... ♪';
+      if (prog) prog.textContent = '1/5 Subiendo canción de fondo... ♪';
       finalSongUrl = await DB.up('audio', D.songFile);
     }
 
-    // 2. Subir fotos y guardar en recuerdos
-    if (prog) prog.textContent = `2/4 Guardando ${D.photos.length} fotos en la nube... 📸`;
+    // 2. Subir fotos y guardar en recuerdos (con auto-adaptación de columnas)
+    if (prog) prog.textContent = `2/5 Guardando ${D.photos.length} fotos en la nube... 📸`;
     for (const p of D.photos) {
       let url = p.url;
       if (p.file) {
         url = await DB.up('fotos', p.file);
+        p.url = url;
+        p.file = null;
       }
       if (url) {
         await DB.add('recuerdos', {
           url,
           caption: p.caption || 'Nuestro recuerdo ❤️',
+          title: p.caption || 'Nuestro recuerdo ❤️',
           memory_date: p.date || D.startDate,
           created_by: 'sebastian'
         });
       }
     }
 
-    // 3. Guardar vales iniciales
-    if (prog) prog.textContent = '3/4 Guardando cuponera de vales... 🎟️';
+    // 3. Guardar lugares en el mapa
+    if (prog) prog.textContent = `3/5 Guardando ${(D.places || []).length} puntos del mapa... 📍`;
+    for (const pl of (D.places || [])) {
+      if (pl.title && pl.title.trim()) {
+        await DB.add('lugares', {
+          title: pl.title.trim(),
+          description: (pl.description || '').trim(),
+          maps_url: `https://www.google.com/maps?q=${pl.lat},${pl.lng}`,
+          lat: pl.lat,
+          lng: pl.lng,
+          click_message: (pl.click_message || '').trim(),
+          memory_date: pl.date || D.startDate,
+          created_by: 'sebastian'
+        });
+      }
+    }
+
+    // 4. Guardar vales iniciales
+    if (prog) prog.textContent = '4/5 Guardando cuponera de vales... 🎟️';
     for (const v of (D.vales || [])) {
       if (v.title && v.title.trim()) {
         await DB.add('vales', {
@@ -1904,8 +2259,8 @@ window.publishApp = async () => {
       }
     }
 
-    // 4. Sellar app_config con upsert
-    if (prog) prog.textContent = '4/4 Sellando app con tu clave secreta... 🔒';
+    // 5. Sellar app_config con upsert
+    if (prog) prog.textContent = '5/5 Sellando app con tu clave secreta... 🔒';
     const hashed = await hashPin(rawPin);
     await DB.setCfg({
       is_configured: true,
@@ -1927,7 +2282,6 @@ window.publishApp = async () => {
       }
     });
 
-    // Recargar estado desde Supabase y mostrar pantalla de bloqueo
     state.recuerdos = await DB.list('recuerdos');
     state.vales = await DB.list('vales');
     state.lugares = await DB.list('lugares');
