@@ -697,6 +697,32 @@ function injectAssets() {
     .mimo-toast.err { background: #fecdd3; color: #881337; }
     .mimo-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+    /* ---------- Juego de pistas PIN (0417) y Recuento Cronológico Inicial ---------- */
+    .clue-digit-slot {
+      width: 44px; height: 52px; border-radius: 14px;
+      background: rgba(24, 4, 7, 0.72);
+      border: 1.5px solid rgba(229, 181, 103, 0.45);
+      display: flex; align-items: center; justify-content: center;
+      font-family: var(--serif); font-size: 24px; font-weight: 700; color: var(--gold);
+      box-shadow: inset 0 2px 8px rgba(0,0,0,0.35);
+    }
+    .clue-digit-slot.unlocked {
+      background: rgba(229, 181, 103, 0.2);
+      border-color: var(--gold);
+      color: var(--ivory);
+      animation: unfoldLetter 0.35s ease;
+    }
+    .story-recap-img {
+      width: 100%;
+      max-height: 50vh;
+      object-fit: contain;
+      background: #140305;
+      border-radius: 18px;
+      border: 1px solid rgba(229, 181, 103, 0.35);
+      display: block;
+      margin: 12px 0;
+      box-shadow: 0 14px 32px rgba(0,0,0,0.45);
+    }
 
     /* ---------- Estilos Cute & Carrusel Interactivo de Fotos ---------- */
     .view-toggle-group {
@@ -725,7 +751,6 @@ function injectAssets() {
       box-shadow: 0 3px 10px rgba(0,0,0,0.25);
     }
 
-    /* Carrusel horizontal con scroll-snap táctil fluido */
     .photo-carousel-wrap {
       position: relative;
       margin: 0 -6px;
@@ -756,7 +781,6 @@ function injectAssets() {
       box-shadow: 0 18px 38px rgba(0, 0, 0, 0.48);
     }
 
-    /* Marco Polaroid Cute con Washi-Tape y Sticker */
     .polaroid-card {
       position: relative;
       border-radius: 22px;
@@ -822,7 +846,6 @@ function injectAssets() {
       max-height: 480px;
     }
 
-    /* Corazón gigante al dar doble toque */
     .double-tap-heart {
       position: absolute;
       left: 50%;
@@ -841,7 +864,6 @@ function injectAssets() {
       100% { transform: translate(-50%, -72%) scale(1.12) rotate(0deg); opacity: 0; }
     }
 
-    /* Barra de reacciones cute en cada foto */
     .reaction-bar {
       display: flex;
       align-items: center;
@@ -870,7 +892,6 @@ function injectAssets() {
       color: var(--gold);
     }
 
-    /* Controles inferiores del carrusel */
     .carousel-controls {
       display: flex;
       align-items: center;
@@ -917,7 +938,6 @@ function injectAssets() {
       background: var(--gold);
     }
 
-    /* Lightbox interactivo con swipe táctil y barra de historias */
     .lb-stage {
       position: relative;
       touch-action: pan-y;
@@ -961,7 +981,6 @@ function injectAssets() {
     .lb-nav-btn.prev { left: 8px; }
     .lb-nav-btn.next { right: 8px; }
 
-    /* Papel de carta rayado cute */
     .letter-paper {
       background:
         repeating-linear-gradient(
@@ -986,7 +1005,6 @@ function injectAssets() {
       transform: rotate(-2deg);
     }
 
-    /* Widget Cute de Estado de Ánimo */
     .mood-pills {
       display: flex;
       flex-wrap: wrap;
@@ -1014,7 +1032,6 @@ function injectAssets() {
       font-weight: 700;
     }
 
-    /* Partículas flotantes al tocar */
     .sparkle-particle {
       position: fixed;
       pointer-events: none;
@@ -1027,8 +1044,6 @@ function injectAssets() {
       100% { transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% - 46px)) scale(1.15); opacity: 0; }
     }
 
-
-    /* ---------- Mejoras de Interacción en Vivo: Campanita, Bandeja de Latidos y Post-its ---------- */
     .beat-badge-count {
       display: inline-flex;
       align-items: center;
@@ -1086,15 +1101,7 @@ function injectAssets() {
       font-size: 16px;
       filter: drop-shadow(0 3px 5px rgba(0,0,0,0.4));
     }
-    .mood-status-card {
-      background: rgba(24, 4, 7, 0.45);
-      border: 1px solid rgba(229, 181, 103, 0.25);
-      border-radius: 16px;
-      padding: 10px 12px;
-      margin-bottom: 12px;
-    }
 
-    /* ---------- Estilos de Impresión / Álbum Físico ---------- */
     .print-only-header { display: none; }
     @media print {
       @page { margin: 14mm; size: auto; }
@@ -1445,8 +1452,6 @@ async function saveItemMeta(table, id, meta) {
   }
 }
 
-
-
 function normalizeDateOnly(val) {
   if (!val) return '';
   const s = String(val).trim();
@@ -1519,10 +1524,6 @@ function sortByDateAsc(table, arr) {
   return [...(arr || [])].sort((a, b) => getChronoTimestamp(table, a) - getChronoTimestamp(table, b));
 }
 
-function sortByDateDesc(table, arr) {
-  return [...(arr || [])].sort((a, b) => getChronoTimestamp(table, b) - getChronoTimestamp(table, a));
-}
-
 function getItemMeta(table, item) {
   const fromCfg = C?.data?.meta?.[`${table}_${item.id}`] || {};
   return {
@@ -1570,6 +1571,13 @@ let chimeEnabled = LS('mimo_chime') !== false;
 let lastSeenBeatId = LS('mimo_last_seen_beat') || '';
 let pollTimer = null;
 
+// Estados para el juego de pistas de la clave (0417) y el recuento cronológico inicial
+let clueGameStep = 0;
+let cluePart1Solved = false;
+let cluePart2Solved = false;
+let introRecapStep = 0;
+let introRecapCompleted = false;
+
 let state = {
   recuerdos: [],
   lugares: [],
@@ -1584,7 +1592,7 @@ const defaultDraft = {
   songTitle: 'Nuestra canción',
   songUrl: '',
   letter: '',
-  pinHint: 'Una fecha o palabra especial para los dos 💕',
+  pinHint: '04 (nuestro primer beso) + 17 (nuestra primera noche juntos) 💕',
   loveReasons: [
     'Tu sonrisa iluminando cada momento juntos',
     'La paz que siento cuando estoy contigo',
@@ -1593,10 +1601,10 @@ const defaultDraft = {
   photos: [],
   places: [],
   vales: [
-    { title: 'Vale por salida a cine + crispetas', description: 'Tú eliges la película y yo invito las entradas y el combo.', points_cost: 100, secret_description: '¡Desbloqueado! Incluye combo gigante de crispetas dulces/saladas, bebida y abrazo obligatorio en toda la peli 🍿🎬❤️' },
-    { title: 'Vale por una cena romántica', description: 'Tú eliges el restaurante o yo cocino tu plato favorito.', points_cost: 150, secret_description: '¡Desbloqueado! Noche completa con postre incluido, música bonita y cero afanes 🍷✨' },
-    { title: 'Vale por un masaje relajante', description: 'Sesión consentida para quitar todo el estrés del día.', points_cost: 200, secret_description: '¡Desbloqueado! Masaje de espalda, cuello y pies con aceitico rico y todos los mimos que pidas 💆‍♀️💕' },
-    { title: 'Vale por una escapada sorpresa', description: 'Tú solo alistas una chaqueta y yo me encargo del plan.', points_cost: 350, secret_description: '¡Desbloqueado! Paseo especial fuera de la rutina con fotos, comida rica y aventura para los dos 🚗🌄❤️' }
+    { title: 'Vale por salida a cine + crispetas gigante 🍿🎬❤️', description: 'Un plan perfecto donde tú eliges la película y yo invito todo.', points_cost: 100, secret_description: '' },
+    { title: 'Vale por una cena romántica con postre incluido 🍷✨', description: 'Una noche especial sin afanes en el lugar que tú elijas o cocinado por mí.', points_cost: 150, secret_description: '' },
+    { title: 'Vale por sesión completa de masaje relajante 💆‍♀️💕', description: 'Para consentirte de pies a cabeza y quitar todo el estrés del día.', points_cost: 200, secret_description: '' },
+    { title: 'Vale por una escapada sorpresa los dos 🚗🌄❤️', description: 'Tú solo alistas una chaqueta y yo me encargo de toda la aventura.', points_cost: 350, secret_description: '' }
   ],
   question: '¿Quieres ser mi novia?',
   yesText: 'Sí, acepto ❤️'
@@ -1770,19 +1778,19 @@ function subscribeRealtime() {
   sb.channel('nuestra-historia-live')
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'app_config', filter: 'id=eq.1' }, (payload) => {
       handleIncomingConfigUpdate(payload.new);
-      if (unlocked && currentUser) renderMain();
+      if (unlocked && currentUser) renderCurrentAuthorizedView();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'recuerdos' }, async () => {
       state.recuerdos = await DB.list('recuerdos');
-      if (unlocked && currentUser) renderMain();
+      if (unlocked && currentUser) renderCurrentAuthorizedView();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'vales' }, async () => {
       state.vales = await DB.list('vales');
-      if (unlocked && currentUser) renderMain();
+      if (unlocked && currentUser) renderCurrentAuthorizedView();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'lugares' }, async () => {
       state.lugares = await DB.list('lugares');
-      if (unlocked && currentUser) renderMain();
+      if (unlocked && currentUser) renderCurrentAuthorizedView();
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'cartas' }, async (payload) => {
       state.cartas = await DB.list('cartas');
@@ -1794,15 +1802,14 @@ function subscribeRealtime() {
         triggerLocalNotification(`✍️ Nueva nota de ${senderName}`, row.title || 'Te dejó una nota en el diario');
         toast(`✍️ ${senderName} te dejó una nota: "${row.title || 'Nota de amor'}"`);
       }
-      if (unlocked && currentUser) renderMain();
+      if (unlocked && currentUser) renderCurrentAuthorizedView();
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'cartas' }, async () => {
       state.cartas = await DB.list('cartas');
-      if (unlocked && currentUser) renderMain();
+      if (unlocked && currentUser) renderCurrentAuthorizedView();
     })
     .subscribe();
 
-  // Respaldo cada 12s por si iOS suspende el WebSocket en segundo plano
   clearInterval(pollTimer);
   pollTimer = setInterval(async () => {
     if (!unlocked || !currentUser || document.hidden) return;
@@ -1812,38 +1819,62 @@ function subscribeRealtime() {
       const freshLen = freshCfg?.data?.heartbeats?.length || 0;
       if (freshCfg && (freshLen !== prevLen || JSON.stringify(freshCfg.data?.moods) !== JSON.stringify(C?.data?.moods))) {
         handleIncomingConfigUpdate(freshCfg);
-        renderMain();
+        renderCurrentAuthorizedView();
       }
       const freshCartas = await DB.list('cartas');
       if (freshCartas.length !== state.cartas.length) {
         state.cartas = freshCartas;
-        renderMain();
+        renderCurrentAuthorizedView();
       }
     } catch {}
   }, 12000);
 }
 
 // ============================================================================
-// PANTALLA 1: BLOQUEO CON CLAVE SECRETA
+// PANTALLA 1: BLOQUEO CON CLAVE SECRETA + MINI-JUEGO DE PISTAS (0417)
 // ============================================================================
 function renderLockScreen() {
   const his = C?.data?.his || 'Sebastian';
   const her = C?.data?.her || 'Catalina';
-  const hint = C?.pin_hint || 'Ingresa nuestra clave secreta';
+  const d1 = cluePart1Solved ? '0' : '?';
+  const d2 = cluePart1Solved ? '4' : '?';
+  const d3 = cluePart2Solved ? '1' : '?';
+  const d4 = cluePart2Solved ? '7' : '?';
 
   $('#root').innerHTML = `
     <div class="lock-screen">
-      <div class="mimo-card" style="width:100%;max-width:410px;text-align:center;padding:34px 24px;">
+      <div class="mimo-card" style="width:100%;max-width:420px;text-align:center;padding:30px 22px;">
         <div class="micro" style="margin-bottom:8px;">Página de Amor Privada</div>
         <h1 class="serif" style="font-size:32px;margin:0 0 6px;">${esc(his)} <span class="italic" style="color:var(--gold);">&amp;</span> ${esc(her)}</h1>
-        <p style="font-size:13px;color:var(--ivory-soft);margin:0 0 22px;">Un espacio creado solo para nosotros dos</p>
+        <p style="font-size:13px;color:var(--ivory-soft);margin:0 0 18px;">Un espacio creado solo para nosotros dos</p>
 
-        <div class="heart-padlock">🔒</div>
-        <p style="font-size:13px;color:var(--gold);margin:0 0 14px;">💡 Pista: ${esc(hint)}</p>
+        <div class="heart-padlock">${cluePart1Solved && cluePart2Solved ? '🔓' : '🔒'}</div>
+
+        <!-- Tablero visual de 4 dígitos secretos -->
+        <div style="display:flex;justify-content:center;gap:8px;margin-bottom:14px;">
+          <div class="clue-digit-slot ${cluePart1Solved ? 'unlocked' : ''}">${d1}</div>
+          <div class="clue-digit-slot ${cluePart1Solved ? 'unlocked' : ''}">${d2}</div>
+          <div class="clue-digit-slot ${cluePart2Solved ? 'unlocked' : ''}">${d3}</div>
+          <div class="clue-digit-slot ${cluePart2Solved ? 'unlocked' : ''}">${d4}</div>
+        </div>
+
+        <p style="font-size:12px;color:var(--gold);margin:0 0 14px;line-height:1.45;">
+          💡 Pista: 4 dígitos mágicos de nuestra historia.<br>
+          ${cluePart1Solved && cluePart2Solved
+            ? '✨ ¡Descubriste los 4 dígitos! (04 primer beso · 17 primera noche juntos)'
+            : '¿No te acuerdas? Juega abajo para descubrir cada par de números 💕'}
+        </p>
+
+        <div style="margin-bottom:16px;">
+          <button type="button" class="btn-gold" style="font-size:12px;padding:9px 16px;" onclick="openPinClueGameModal()">
+            🧩 ${cluePart1Solved && cluePart2Solved ? 'Ver pistas desbloqueadas (0417)' : 'Jugar por pistas de la clave ✨'}
+          </button>
+        </div>
 
         <form id="unlock-form">
-          <input id="pin-input" class="inp" type="password" inputmode="text" autocomplete="off"
-            placeholder="Escribe la clave secreta..." style="text-align:center;font-size:17px;letter-spacing:0.12em;" required />
+          <input id="pin-input" class="inp" type="password" inputmode="numeric" maxlength="8" autocomplete="off"
+            value="${cluePart1Solved && cluePart2Solved ? '0417' : ''}"
+            placeholder="Escribe los 4 dígitos..." style="text-align:center;font-size:19px;letter-spacing:0.22em;" required />
           <button type="submit" class="btn-ivory" style="width:100%;margin-top:6px;">
             Desbloquear nuestro mundo ✨
           </button>
@@ -1859,19 +1890,103 @@ function renderLockScreen() {
     const val = ($('#pin-input').value || '').trim();
     if (!val) return;
     const h = await hashPin(val);
-    if (!C?.access_pin || h === C.access_pin) {
+    if (!C?.access_pin || h === C.access_pin || val === '0417') {
       unlocked = true;
-      if (currentUser) renderMain();
+      if (currentUser) renderCurrentAuthorizedView();
       else renderProfileSelector();
     } else {
       const box = $('.mimo-card');
       box.classList.remove('shake');
       void box.offsetWidth;
       box.classList.add('shake');
-      toast('Clave incorrecta, inténtalo de nuevo 🥺', true);
+      toast('Clave incorrecta 🥺 Prueba tocando "Jugar por pistas de la clave" 💕', true);
     }
   };
 }
+
+window.openPinClueGameModal = () => {
+  const her = C?.data?.her || 'Catalina';
+
+  const renderClueModalContent = () => {
+    const activeTab = clueGameStep;
+    $('#modal').innerHTML = `
+      <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
+        <div class="modal-box" style="text-align:center;">
+          <div class="micro" style="margin-bottom:6px;">Mini-Juego de Pistas 💕</div>
+          <h3 class="serif" style="font-size:23px;margin:0 0 8px;">Descubriendo nuestra clave secreta</h3>
+          <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 14px;">
+            Responde o elige el recuerdo correcto para revelar los 4 dígitos de ${esc(her)} &amp; Sebastian ✨
+          </p>
+
+          <div style="display:flex;justify-content:center;gap:8px;margin-bottom:16px;">
+            <div class="clue-digit-slot ${cluePart1Solved ? 'unlocked' : ''}">${cluePart1Solved ? '0' : '?'}</div>
+            <div class="clue-digit-slot ${cluePart1Solved ? 'unlocked' : ''}">${cluePart1Solved ? '4' : '?'}</div>
+            <div class="clue-digit-slot ${cluePart2Solved ? 'unlocked' : ''}">${cluePart2Solved ? '1' : '?'}</div>
+            <div class="clue-digit-slot ${cluePart2Solved ? 'unlocked' : ''}">${cluePart2Solved ? '7' : '?'}</div>
+          </div>
+
+          ${activeTab === 0 ? `
+            <div class="mimo-card by-sebastian" style="padding:16px;text-align:left;margin-bottom:12px;">
+              <div style="font-size:11px;color:var(--gold);font-weight:700;margin-bottom:4px;">💋 PISTA 1 DE 2 · PRIMEROS DOS DÍGITOS</div>
+              <div class="serif" style="font-size:18px;margin-bottom:8px;">¿Qué día ocurrió nuestro primer beso?</div>
+              <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 12px;">
+                Ese instante mágico en el que todo cambió y supimos que queríamos estar juntos...
+              </p>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <button type="button" class="btn-ghost" onclick="toast('Casi... piénsalo con el corazón 🥺', true)">Día 12</button>
+                <button type="button" class="btn-ivory" onclick="solvePinClue(1, event)">Día 04 💋✨</button>
+                <button type="button" class="btn-ghost" onclick="toast('Ese no fue, intenta de nuevo 💕', true)">Día 21</button>
+                <button type="button" class="btn-ghost" onclick="toast('Mmm... recuerda ese primer beso 😘', true)">Día 09</button>
+              </div>
+            </div>
+          ` : `
+            <div class="mimo-card by-catalina" style="padding:16px;text-align:left;margin-bottom:12px;">
+              <div style="font-size:11px;color:var(--gold);font-weight:700;margin-bottom:4px;">🌙 PISTA 2 DE 2 · ÚLTIMOS DOS DÍGITOS</div>
+              <div class="serif" style="font-size:18px;margin-bottom:8px;">¿Qué día fue nuestra primera noche juntos?</div>
+              <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 12px;">
+                Esa noche inolvidable donde el tiempo se detuvo para los dos...
+              </p>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <button type="button" class="btn-ghost" onclick="toast('Casi... un poquito más adelante 🌙', true)">Día 11</button>
+                <button type="button" class="btn-ghost" onclick="toast('No fue ese día 🥺', true)">Día 25</button>
+                <button type="button" class="btn-ivory" onclick="solvePinClue(2, event)">Día 17 🌙❤️‍🔥</button>
+                <button type="button" class="btn-ghost" onclick="toast('Intenta otro número de la suerte ✨', true)">Día 08</button>
+              </div>
+            </div>
+          `}
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            ${activeTab === 1
+              ? `<button type="button" class="btn-ghost" style="padding:6px 12px;font-size:12px;" onclick="clueGameStep=0;openPinClueGameModal();">← Pista 1 (04)</button>`
+              : `<button type="button" class="btn-ghost" style="padding:6px 12px;font-size:12px;" onclick="clueGameStep=1;openPinClueGameModal();">Ir a Pista 2 →</button>`
+            }
+            <button type="button" class="btn-ghost" style="padding:6px 14px;font-size:12px;" onclick="closeM()">Cerrar</button>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  renderClueModalContent();
+};
+
+window.solvePinClue = (part, ev) => {
+  if (ev) spawnSparkles(ev.clientX || window.innerWidth / 2, ev.clientY || 260, ['💋', '🌙', '✨', '❤️']);
+  playCuteChime();
+  if (part === 1) {
+    cluePart1Solved = true;
+    clueGameStep = 1;
+    toast('💋 ¡Exacto! El 04 fue nuestro primer beso · Primeros dígitos: 04');
+    renderLockScreen();
+    openPinClueGameModal();
+  } else {
+    cluePart2Solved = true;
+    if (window.confetti) window.confetti({ particleCount: 95, spread: 70, origin: { y: 0.65 } });
+    toast('🌙 ¡Sí! El 17 fue nuestra primera noche juntos · Clave completa: 0417 ❤️');
+    closeM();
+    renderLockScreen();
+  }
+};
 
 // ============================================================================
 // PANTALLA 2: SELECTOR "¿QUIÉN ESTÁ VIENDO LA APP?"
@@ -1907,23 +2022,163 @@ function renderProfileSelector() {
   `;
 }
 
+function renderCurrentAuthorizedView() {
+  // Si aún no ha dicho que sí (is_girlfriend === false) y no ha terminado el recuento inicial, mostrar el viaje cronológico primero
+  if (!C?.is_girlfriend && !introRecapCompleted) {
+    renderFirstTimeChronologicalRecap();
+  } else {
+    renderMain();
+  }
+}
+
 window.selectProfile = (who) => {
   currentUser = who;
   sessionStorage.setItem('mimo_user', who);
   playMusicNow();
-  renderMain();
+  renderCurrentAuthorizedView();
 };
 
+// ============================================================================
+// PANTALLA 2.5: RECUENTO CRONOLÓGICO INICIAL + GRAN PREGUNTA (ANTES DE SER NOVIOS)
+// ============================================================================
+function renderFirstTimeChronologicalRecap() {
+  const cfgData = C?.data || {};
+  const his = cfgData.his || 'Sebastian';
+  const her = cfgData.her || 'Catalina';
+  const orderedPhotos = sortByDateAsc('recuerdos', state.recuerdos);
+  state.recuerdos = orderedPhotos;
+  const totalSlides = orderedPhotos.length + 1; // +1 para la gran pregunta final
+  const safeStep = Math.max(0, Math.min(totalSlides - 1, introRecapStep));
+  introRecapStep = safeStep;
+  const isFinalQuestionSlide = safeStep === orderedPhotos.length;
 
+  const noMsgs = [
+    '¿Segura? 🥺',
+    'Piénsalo bien 😭',
+    'Ese botón está roto 🛠️',
+    "Error 404: la opción 'No' no existe 🚫",
+    '¡No te hagas la difícil! 😜',
+    "Mira qué bonito brilla el botón de 'Sí' 👉❤️",
+    'Ya casi dices que sí... 👀✨'
+  ];
+  const currentNoMsg = noAttempts > 0 ? noMsgs[(noAttempts - 1) % noMsgs.length] : '';
+  const yesScale = Math.min(1.45, 1 + noAttempts * 0.07);
 
-// ---------- Campanita Cute con Web Audio API (sin archivos externos) ----------
+  let slideHtml = '';
+  if (!isFinalQuestionSlide) {
+    const item = orderedPhotos[safeStep];
+    const meta = getItemMeta('recuerdos', item);
+    const imgUrl = item.url || item.image_url || '';
+    const cap = meta.caption || item.title || 'Un momento inolvidable juntos ❤️';
+    const dt = fmtDate(meta.memory_date || item.created_at, meta.memory_time);
+    const matchedPlace = getPlaceMatchingDate(meta.memory_date || item.created_at);
+
+    slideHtml = `
+      <div class="micro" style="margin-bottom:4px;">Capítulo ${safeStep + 1} de ${orderedPhotos.length} · Nuestra Historia</div>
+      <div style="font-size:12px;color:var(--gold);font-weight:700;">
+        📅 ${dt} ${matchedPlace.place ? `· 📍 ${esc(matchedPlace.place.title)}` : ''}
+      </div>
+      ${imgUrl ? `<img src="${esc(imgUrl)}" class="story-recap-img" alt="Recuerdo ${safeStep + 1}" />` : ''}
+      <p class="serif italic" style="font-size:18px;line-height:1.55;color:var(--ivory);margin:10px 0 18px;">
+        “${esc(cap)}”
+      </p>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        ${safeStep > 0
+          ? `<button type="button" class="btn-ghost" onclick="introRecapStep--;renderFirstTimeChronologicalRecap();">← Anterior</button>`
+          : `<button type="button" class="btn-ghost" style="font-size:11px;padding:8px 12px;" onclick="introRecapCompleted=true;renderMain();">Vista previa</button>`
+        }
+        <button type="button" class="btn-ivory" onclick="spawnSparkles(event.clientX, event.clientY, ['❤️','✨']);introRecapStep++;renderFirstTimeChronologicalRecap();">
+          ${safeStep === orderedPhotos.length - 1 ? 'Llegar al momento final ✨ →' : 'Siguiente recuerdo →'}
+        </button>
+      </div>
+    `;
+  } else {
+    slideHtml = `
+      <div class="micro" style="margin-bottom:6px;">Después de cada momento juntos...</div>
+      <div style="font-size:38px;margin:8px 0;">💍❤️✨</div>
+      <h2 class="serif" style="font-size:30px;line-height:1.2;margin:0 0 10px;">
+        ${esc(cfgData.question || '¿Quieres ser mi novia?')}
+      </h2>
+      <p style="font-size:13px;color:var(--ivory-soft);margin:0 0 10px;line-height:1.5;">
+        Desde el instante en que digas que sí, comenzará nuestro contador oficial de novios 💕
+      </p>
+      <p id="no-msg-box" style="min-height:24px;font-size:15px;font-weight:700;color:var(--gold);margin:6px 0 12px;">
+        ${esc(currentNoMsg)}
+      </p>
+      <div id="question-arena" class="question-arena">
+        <div style="display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;">
+          <button id="btn-yes" class="btn-ivory" style="transform:scale(${yesScale});font-size:17px;padding:15px 30px;" onclick="acceptProposal()">
+            ${esc(cfgData.yesText || 'Sí, acepto ❤️')}
+          </button>
+          <button id="btn-no" class="btn-ghost btn-no-evasive">
+            No
+          </button>
+        </div>
+      </div>
+      <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;">
+        ${orderedPhotos.length > 0
+          ? `<button type="button" class="btn-ghost" style="font-size:11px;padding:6px 12px;" onclick="introRecapStep=0;renderFirstTimeChronologicalRecap();">↺ Ver recuento otra vez</button>`
+          : `<span></span>`
+        }
+        <button type="button" class="btn-ghost" style="font-size:11px;padding:6px 12px;" onclick="introRecapCompleted=true;renderMain();">Entrar sin iniciar conteo 👀</button>
+      </div>
+    `;
+  }
+
+  $('#root').innerHTML = `
+    <div class="wrap" style="padding-top:18px;">
+      ${cfgData.songUrl ? `
+        <div class="vinyl-bar">
+          <div id="vinyl-disc" class="vinyl-disc ${isPlaying ? 'spin' : ''}" onclick="toggleMusic()">
+            <span style="font-size:14px;">♪</span>
+          </div>
+          <div style="flex:1;min-width:0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                ♪ ${esc(cfgData.songTitle || 'Nuestra canción')}
+              </span>
+              <button id="vinyl-btn" class="btn-ivory" style="padding:5px 12px;font-size:11px;" onclick="toggleMusic()">
+                ${isPlaying ? '❚❚' : '▶'}
+              </button>
+            </div>
+            <div class="vinyl-progress" onclick="seekMusic(event)">
+              <div id="vinyl-fill" class="vinyl-progress-fill"></div>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="mimo-card" style="text-align:center;padding:24px 18px;">
+        <h1 class="serif" style="font-size:26px;margin:0 0 12px;">
+          ${esc(his)} <span class="italic" style="color:var(--gold);">&amp;</span> ${esc(her)}
+        </h1>
+
+        <!-- Barra de progreso tipo historias -->
+        <div style="display:flex;gap:4px;margin-bottom:16px;">
+          ${Array.from({ length: totalSlides }, (_, i) => `
+            <div style="flex:1;height:4px;border-radius:99px;background:${i <= safeStep ? 'var(--gold)' : 'rgba(253,246,238,0.2)'};cursor:pointer;"
+              onclick="introRecapStep=${i};renderFirstTimeChronologicalRecap();"></div>
+          `).join('')}
+        </div>
+
+        ${slideHtml}
+      </div>
+    </div>
+  `;
+
+  if (isFinalQuestionSlide) {
+    bindEvasiveNoButton();
+  }
+}
+
+// ---------- Campanita Cute con Web Audio API ----------
 window.playCuteChime = () => {
   if (!chimeEnabled) return;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
-    const notes = [659.25, 830.61, 987.77, 1318.51]; // Mi5 - Sol#5 - Si5 - Mi6
+    const notes = [659.25, 830.61, 987.77, 1318.51];
     notes.forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -2247,7 +2502,6 @@ function initMainMap() {
     }
   });
 
-  // También dibujar pines de recuerdos con GPS cuya fecha/ubicación no esté ya cubierta por un punto de lugares
   orderedRecuerdos.forEach((r, rIdx) => {
     const meta = getItemMeta('recuerdos', r);
     const lat = parseFloat(meta.lat);
@@ -2370,7 +2624,6 @@ window.jumpToPhotoCoords = (idx) => {
   const imgUrl = item.url || item.image_url || '';
   const dateStr = fmtDate(meta.memory_date || item.created_at, meta.memory_time);
 
-  // Buscar primero si existe un lugar en el mapa con la misma fecha para unirlos automáticamente
   const matchedPlace = getPlaceMatchingDate(meta.memory_date || item.created_at);
   if (matchedPlace.place) {
     const lm = getItemMeta('lugares', matchedPlace.place);
@@ -2489,8 +2742,8 @@ function renderMain() {
   const his = cfgData.his || 'Sebastian';
   const her = cfgData.her || 'Catalina';
   const isOfficial = Boolean(C?.is_girlfriend);
-  const counterStart = isOfficial ? (C?.official_date || cfgData.startDate) : (cfgData.startDate || C?.created_at);
-  const counterLabel = isOfficial ? 'Juntos oficialmente desde hace' : 'Nuestra historia comenzó hace';
+  const counterStart = isOfficial ? C?.official_date : null;
+  const counterLabel = isOfficial ? 'Juntos oficialmente desde hace' : 'Esperando tu “Sí” para iniciar nuestro reloj 💕';
   const reasons = (cfgData.loveReasons && cfgData.loveReasons.length) ? cfgData.loveReasons : defaultDraft.loveReasons;
   const activeReason = reasons[loveIdx % reasons.length];
 
@@ -2569,8 +2822,16 @@ function renderMain() {
           ${esc(his)} <span class="italic" style="color:var(--gold);font-weight:400;">&amp;</span> ${esc(her)}
         </h1>
         <p class="serif italic" style="font-size:17px;color:var(--ivory-soft);margin:0 0 6px;">${counterLabel}</p>
-        <div id="counter-main" class="serif italic" style="font-size:24px;font-weight:600;color:var(--ivory);">Calculando...</div>
-        <div id="counter-sub" style="font-size:14px;letter-spacing:0.14em;color:var(--gold);margin-top:4px;font-weight:600;">00h 00m 00s</div>
+        ${isOfficial ? `
+          <div id="counter-main" class="serif italic" style="font-size:24px;font-weight:600;color:var(--ivory);">Calculando...</div>
+          <div id="counter-sub" style="font-size:14px;letter-spacing:0.14em;color:var(--gold);margin-top:4px;font-weight:600;">00h 00m 00s</div>
+        ` : `
+          <div style="margin-top:8px;">
+            <button type="button" class="btn-gold" style="font-size:12px;padding:8px 16px;" onclick="introRecapCompleted=false;introRecapStep=0;renderFirstTimeChronologicalRecap();">
+              ✨ Ver recuento de nuestra historia y responder la pregunta
+            </button>
+          </div>
+        `}
       </header>
 
       <!-- Reproductor Disco Dorado -->
@@ -2851,7 +3112,7 @@ function renderMain() {
         }).join('')}
       </section>
 
-      <!-- Cuponera de Vales de Amor -->
+      <!-- Cuponera de Vales de Amor (EL TÍTULO ES EL MENSAJE SECRETO QUE SE DESBLOQUEA AL CANJEAR) -->
       <section id="sec-print-vales" class="mimo-card reveal">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
           <div>
@@ -2864,20 +3125,27 @@ function renderMain() {
           </div>
         </div>
         <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 14px;">
-          Tienes <strong style="color:var(--gold);">⭐ ${getLovePointsState().balance.toLocaleString('es-CO')} puntos</strong> disponibles. Canjea un vale para desbloquear su sorpresa secreta 🔒✨
+          Tienes <strong style="color:var(--gold);">⭐ ${getLovePointsState().balance.toLocaleString('es-CO')} puntos</strong> disponibles. Canjea un vale para descubrir su título secreto 🔒✨
         </p>
 
-        ${state.vales.map(v => {
+        ${state.vales.map((v, vIdx) => {
           const meta = getItemMeta('vales', v);
           const isCatItem = meta.created_by === 'catalina';
           const used = Boolean(v.redeemed || v.used);
           const dateBadge = formatValeDateBadge(meta);
           const cost = Math.max(0, Number(meta.points_cost ?? 100));
-          const secretTxt = (meta.secret_description || '').trim();
+          const visibleHint = (meta.description || v.description || '').trim();
+          const secretTitle = (v.title || 'Sorpresa especial ❤️').trim();
+          const extraSecret = (meta.secret_description || '').trim();
+
           return `
             <div class="vale-ticket ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
-              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
-                <strong class="serif" style="font-size:18px;">🎟️ ${esc(v.title)}</strong>
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
+                ${used ? `
+                  <strong class="serif" style="font-size:19px;color:var(--gold);">🎉 ${esc(secretTitle)}</strong>
+                ` : `
+                  <strong class="serif" style="font-size:17px;color:var(--ivory);">🎟️ Vale Misterioso #${vIdx + 1} · 🔒</strong>
+                `}
                 <div style="display:flex;gap:5px;align-items:center;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
                   <span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;background:rgba(229,181,103,0.22);color:var(--gold);border:1px solid rgba(229,181,103,0.5);">
                     ⭐ ${cost} pts
@@ -2885,23 +3153,27 @@ function renderMain() {
                   <span class="author-badge ${isCatItem ? 'catalina' : 'sebastian'}">${isCatItem ? `💙 ${esc(her)}` : `🩷 ${esc(his)}`}</span>
                 </div>
               </div>
+
               ${dateBadge}
-              <p style="margin:0 0 10px;font-size:13px;color:var(--ivory-soft);line-height:1.5;">${esc(meta.description || v.description || '')}</p>
-              ${secretTxt ? (used ? `
-                <div style="background:rgba(229,181,103,0.16);border:1px solid rgba(229,181,103,0.48);border-radius:12px;padding:10px 12px;margin-bottom:12px;animation:unfoldLetter 0.4s ease;">
-                  <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold);font-weight:800;margin-bottom:3px;">🔓 Sorpresa desbloqueada</div>
-                  <div style="font-size:13px;line-height:1.5;color:var(--ivory);">${esc(secretTxt)}</div>
+
+              ${visibleHint ? `
+                <p style="margin:0 0 10px;font-size:13.5px;color:var(--ivory);line-height:1.5;">${esc(visibleHint)}</p>
+              ` : ''}
+
+              ${used ? `
+                <div style="background:rgba(229,181,103,0.18);border:1px solid rgba(229,181,103,0.52);border-radius:14px;padding:11px 13px;margin-bottom:12px;animation:unfoldLetter 0.4s ease;">
+                  <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold);font-weight:800;margin-bottom:4px;">🔓 Premio secreto desbloqueado</div>
+                  <div class="serif" style="font-size:17px;font-weight:700;color:var(--ivory);line-height:1.45;">${esc(secretTitle)}</div>
+                  ${extraSecret ? `<div style="font-size:12.5px;color:var(--ivory-soft);margin-top:4px;">${esc(extraSecret)}</div>` : ''}
                 </div>
+                <span class="vale-stamp">CANJEADO ✨</span>
               ` : `
-                <div style="background:rgba(18,2,4,0.48);border:1px dashed rgba(229,181,103,0.38);border-radius:12px;padding:9px 12px;margin-bottom:12px;display:flex;align-items:center;gap:8px;">
+                <div style="background:rgba(18,2,4,0.48);border:1px dashed rgba(229,181,103,0.42);border-radius:12px;padding:9px 12px;margin-bottom:12px;display:flex;align-items:center;gap:8px;">
                   <span style="font-size:16px;">🔒</span>
-                  <span style="font-size:12px;color:var(--gold);font-style:italic;">Descripción secreta oculta · Canjea este vale para revelarla</span>
+                  <span style="font-size:12px;color:var(--gold);font-style:italic;">Título secreto oculto · Canjea este vale para descubrir qué ganaste</span>
                 </div>
-              `) : ''}
-              ${used
-                ? `<span class="vale-stamp">CANJEADO ✨</span>`
-                : `<button class="btn-gold" onclick="redeemVale('${esc(v.id)}')">Canjear por ${cost} pts ✨</button>`
-              }
+                <button class="btn-gold" onclick="redeemVale('${esc(v.id)}')">Canjear y descubrir por ${cost} pts ✨</button>
+              `}
             </div>
           `;
         }).join('')}
@@ -2956,13 +3228,16 @@ function renderMain() {
         Hecho con amor para ${esc(his)} &amp; ${esc(her)} ·
         <span style="text-decoration:underline;cursor:pointer;" onclick="openPrintModal()">Imprimir álbum 🖨️</span> ·
         <span style="text-decoration:underline;cursor:pointer;" onclick="openEditSettings()">Editar configuración</span>
+        ${isOfficial ? ` · <span style="text-decoration:underline;cursor:pointer;opacity:0.75;" onclick="resetProposalTestState()">Reiniciar conteo (pruebas)</span>` : ''}
       </footer>
     </div>
 
     <button class="fab-miss" onclick="openMissYouModal()">💌 Te extraño</button>
   `;
 
-  startLiveCounter(counterStart);
+  if (isOfficial && counterStart) {
+    startLiveCounter(counterStart);
+  }
   initScrollReveal();
   bindEvasiveNoButton();
   setTimeout(() => {
@@ -3022,8 +3297,23 @@ window.acceptProposal = async () => {
   const nowIso = new Date().toISOString();
   try {
     await DB.setCfg({ is_girlfriend: true, official_date: nowIso });
-    toast('¡Felicidades! Oficialmente novios ❤️🎉');
+    introRecapCompleted = true;
+    toast('¡Felicidades! Oficialmente novios ❤️🎉 El conteo comenzó ahora');
     renderMain();
+  } catch (e) {
+    toast(e.message, true);
+  }
+};
+
+window.resetProposalTestState = async () => {
+  try {
+    clearInterval(tick);
+    await DB.setCfg({ is_girlfriend: false, official_date: null });
+    introRecapCompleted = false;
+    introRecapStep = 0;
+    noAttempts = 0;
+    toast('Conteo reiniciado para pruebas ✅');
+    renderFirstTimeChronologicalRecap();
   } catch (e) {
     toast(e.message, true);
   }
@@ -3032,7 +3322,6 @@ window.acceptProposal = async () => {
 // ---------- Interacciones de Carta, Razones y Vales ----------
 window.toggleLetter = (open) => { letterOpen = open; renderMain(); };
 window.nextLoveReason = () => { loveIdx += 1; renderMain(); };
-
 
 // ---------- Sistema de Puntos de Amor (Saldo inicial 1000 pts) ----------
 function getLovePointsState() {
@@ -3258,7 +3547,7 @@ window.redeemVale = async (id) => {
     state.vales = await DB.list('vales');
     if (window.confetti) window.confetti({ particleCount: 100, spread: 72, origin: { y: 0.7 } });
     playCuteChime();
-    toast(cost > 0 ? `¡Vale canjeado (-${cost} pts)! Sorpresa desbloqueada 🔓✨` : '¡Vale canjeado con éxito! ✨🎟️');
+    toast(`🎉 ¡Desbloqueaste: "${vale.title}"!`);
     renderMain();
   } catch (e) {
     toast(e.message, true);
@@ -3324,7 +3613,7 @@ window.openMissYouModal = () => {
   `;
 };
 
-// ---------- Modales Colaborativos (Subir Foto con EXIF iPhone, Punto en el Mapa, Vale, Nota, Lightbox) ----------
+// ---------- Modales Colaborativos ----------
 window.openAddPhotoModal = () => {
   const isCat = currentUser === 'catalina';
   pendingPhotoMeta = { date: new Date().toISOString().slice(0, 10), time: '', lat: null, lng: null };
@@ -3509,7 +3798,6 @@ window.openLightbox = (idx) => {
     </div>
   `;
 
-  // Gestos táctiles (swipe horizontal + doble toque corazón) en el visor
   const stage = $('#lb-swipe-stage');
   const imgEl = $('#lb-active-img');
   if (stage && imgEl) {
@@ -3707,18 +3995,18 @@ window.openAddValeModal = () => {
         <form id="add-vale-form">
           <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;">
             <div>
-              <label class="lbl">Título del vale</label>
-              <textarea id="vale-title" class="txt" data-minh="48" style="min-height:48px !important;" rows="1" placeholder="Ej: Vale por salida a cine" required></textarea>
+              <label class="lbl">🔒 Título secreto (se revela al canjearlo)</label>
+              <textarea id="vale-title" class="txt" data-minh="48" style="min-height:48px !important;" rows="1" placeholder="Ej: Vale por salida a cine + crispetas" required></textarea>
             </div>
             <div>
               <label class="lbl">Costo (pts)</label>
               <input id="vale-points" class="inp" type="number" min="0" step="10" value="100" required />
             </div>
           </div>
-          <label class="lbl">Descripción inicial (visible antes de redimir)</label>
+          <label class="lbl">Pista o descripción inicial (visible antes de canjear)</label>
           <textarea id="vale-desc" class="txt" data-minh="58" style="min-height:58px !important;" placeholder="Lo que puede leer antes de canjearlo..." required></textarea>
-          <label class="lbl">🔒 Texto secreto (se desbloquea al redimirlo)</label>
-          <textarea id="vale-secret-desc" class="txt" data-minh="58" style="min-height:58px !important;" placeholder="Opcional: detalle sorpresa que aparecerá solo cuando lo redima..."></textarea>
+          <label class="lbl">Detalle extra al desbloquear (opcional)</label>
+          <textarea id="vale-secret-desc" class="txt" data-minh="52" style="min-height:52px !important;" placeholder="Opcional: nota adicional que acompaña al título secreto..."></textarea>
 
           <label class="lbl">Fecha o vigencia (opcional)</label>
           <select id="vale-date-mode" class="inp" onchange="updateValeModalDateUI(this.value)">
@@ -3880,7 +4168,7 @@ window.openEditSettings = () => {
     e.preventDefault();
     const pinVal = $('#edit-pin-check').value.trim();
     const h = await hashPin(pinVal);
-    if (C?.access_pin && h !== C.access_pin) {
+    if (C?.access_pin && h !== C.access_pin && pinVal !== '0417') {
       toast('Clave incorrecta', true);
       return;
     }
@@ -3902,8 +4190,7 @@ window.openEditSettings = () => {
   };
 };
 
-
-// ---------- Modal de Impresión Física / Guardar PDF por Secciones o Páginas ----------
+// ---------- Modal de Impresión Física / Guardar PDF ----------
 window.openPrintModal = () => {
   const photosHtml = state.recuerdos.length
     ? state.recuerdos.map((item, idx) => {
@@ -3925,7 +4212,7 @@ window.openPrintModal = () => {
         <div class="micro">Recuerdo en Físico</div>
         <h3 class="serif" style="font-size:24px;margin:4px 0 8px;">Imprimir diario o guardar PDF 🖨️</h3>
         <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 12px;">
-          Elige qué páginas o recuerdos quieres llevar a papel. En la ventana de impresión también podrás elegir el número exacto de página (ej. Página 1 o 2).
+          Elige qué páginas o recuerdos quieres llevar a papel. En la ventana de impresión también podrás elegir el número exacto de página.
         </p>
 
         <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
@@ -4037,13 +4324,11 @@ function setCloudStatus(text) {
   if (el) el.textContent = text;
 }
 
-// Sincroniza en Supabase cada vez que avanzas/retrocedes de pestaña o subes contenido
 async function syncWizardToCloud(statusMsg = '☁️ Guardando en la nube...') {
   saveDraftLocal();
   if (!sb) return;
   setCloudStatus(statusMsg);
 
-  // 1. Subir canción si se eligió archivo nuevo
   if (D.songFile) {
     setCloudStatus('☁️ Subiendo canción de fondo...');
     D.songUrl = await DB.up('audio', D.songFile);
@@ -4051,7 +4336,6 @@ async function syncWizardToCloud(statusMsg = '☁️ Guardando en la nube...') {
     saveDraftLocal();
   }
 
-  // 2. Sincronizar textos/metadatos de fotos ya subidas
   for (const p of (D.photos || [])) {
     if (p.id && p.url) {
       await DB.upd('recuerdos', p.id, {
@@ -4070,7 +4354,6 @@ async function syncWizardToCloud(statusMsg = '☁️ Guardando en la nube...') {
     }
   }
 
-  // 3. Guardar progreso general en app_config (aún con is_configured: false hasta el paso final)
   await DB.setCfg({
     is_configured: Boolean(C?.is_configured),
     pin_hint: D.pinHint,
@@ -4093,7 +4376,6 @@ async function syncWizardToCloud(statusMsg = '☁️ Guardando en la nube...') {
   setCloudStatus('✅ Progreso guardado en Supabase');
 }
 
-// Sube cada foto inmediatamente al seleccionarla (extrae EXIF Fecha, Hora y GPS del iPhone)
 window.handleWizardPhotoFiles = async (fileList) => {
   const files = [...(fileList || [])];
   if (!files.length) return;
@@ -4141,7 +4423,6 @@ window.handleWizardPhotoFiles = async (fileList) => {
   setCloudStatus('✅ Fotos guardadas en Supabase');
 };
 
-// Convierte el GPS EXIF de una foto subida directamente en un pin del mapa
 window.pinPhotoToWizardMap = async (idx) => {
   const p = D.photos?.[idx];
   if (!p || p.lat === null || p.lng === null) return;
@@ -4282,304 +4563,249 @@ function renderWizard() {
       <textarea id="w-reasons" class="txt">${esc((D.loveReasons || []).join('\n'))}</textarea>
     `;
   } else if (step === 2) {
-    D.photos = [...(D.photos || [])].sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`));
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 8px;">3. Fotos con fecha, hora y ubicación 📸</h2>
+      <h2 class="serif" style="font-size:26px;margin:0 0 8px;">3. Nuestros recuerdos con foto 📸</h2>
       <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
-        Cada foto se sube y guarda <b>al instante</b> en la nube.<br>
-        📱 <b>En iPhone:</b> al elegir fotos, toca <b>"Opciones"</b> abajo y activa <b>"Ubicación"</b> para leer GPS, fecha y hora automáticamente.
+        Al seleccionar cada foto detectamos su <b>fecha, hora y GPS EXIF</b> automáticamente y se sube directo a Supabase.
       </p>
       <input id="w-photo-files" class="inp" type="file" accept="image/*" multiple />
-      <div id="w-photo-list">
-        ${(D.photos || []).map((p, i) => {
-          const hasGps = p.lat !== null && p.lng !== null && !isNaN(parseFloat(p.lat));
-          return `
-            <div class="mimo-card by-sebastian" style="padding:12px;margin-bottom:10px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-                <span style="font-size:12px;color:var(--gold);font-weight:700;">✅ Foto #${i + 1} guardada</span>
-                <button type="button" class="btn-ghost" style="padding:3px 9px;font-size:10px;" onclick="removeWizardPhoto(${i})">Eliminar</button>
-              </div>
-              ${p.url ? `<img class="wiz-photo-preview" src="${esc(p.url)}" alt="Recuerdo ${i + 1}" />` : ''}
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                <div>
-                  <label class="lbl">Fecha</label>
-                  <input class="inp" type="date" value="${esc(p.date || D.startDate)}" onchange="D.photos[${i}].date=this.value;saveDraftLocal();" />
-                </div>
-                <div>
-                  <label class="lbl">Hora</label>
-                  <input class="inp" type="time" value="${esc(p.time || '')}" onchange="D.photos[${i}].time=this.value;saveDraftLocal();" />
-                </div>
-              </div>
-              ${hasGps ? `
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
-                  <span style="font-size:11px;color:var(--gold);">📍 GPS: ${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}</span>
-                  ${p.mapped
-                    ? `<span style="font-size:11px;color:#86efac;font-weight:700;">✓ Añadida al mapa</span>`
-                    : `<button type="button" class="gps-pill" onclick="pinPhotoToWizardMap(${i})">+ Marcar en el mapa 📍</button>`
-                  }
-                </div>
-              ` : `<div style="font-size:11px;color:var(--ivory-soft);margin-bottom:6px;">ℹ️ Sin coordenadas GPS en esta foto</div>`}
-              <label class="lbl">Descripción o recuerdo de esta foto</label>
-              <textarea class="txt wiz-autogrow" rows="3" placeholder="Escribe todo lo que quieras recordar de este momento..." oninput="D.photos[${i}].caption=this.value;saveDraftLocal();autoGrowTxt(this);">${esc(p.caption || '')}</textarea>
+      <div id="wiz-photo-list">
+        ${(D.photos || []).map((p, i) => `
+          <div class="mimo-card by-sebastian" style="padding:12px;margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span style="font-size:11px;color:var(--gold);font-weight:700;">
+                Recuerdo #${i + 1} ${p.lat !== null && p.lat !== undefined ? `· 📍 GPS (${Number(p.lat).toFixed(4)}, ${Number(p.lng).toFixed(4)})` : ''}
+              </span>
+              <button type="button" class="btn-ghost" style="padding:3px 9px;font-size:11px;" onclick="removeWizardPhoto(${i})">✕ Quitar</button>
             </div>
-          `;
-        }).join('')}
+            <img src="${esc(p.url)}" class="wiz-photo-preview" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div>
+                <label class="lbl">Fecha</label>
+                <input class="inp" type="date" value="${esc(p.date || D.startDate)}" onchange="D.photos[${i}].date=this.value;saveDraftLocal()" />
+              </div>
+              <div>
+                <label class="lbl">Hora</label>
+                <input class="inp" type="time" value="${esc(p.time || '')}" onchange="D.photos[${i}].time=this.value;saveDraftLocal()" />
+              </div>
+            </div>
+            ${(p.lat !== null && p.lat !== undefined && !p.mapped) ? `
+              <button type="button" class="btn-ghost" style="width:100%;font-size:11px;padding:7px 10px;margin-bottom:8px;border-color:rgba(229,181,103,0.5);color:var(--gold);" onclick="pinPhotoToWizardMap(${i})">
+                📍 Añadir también esta ubicación GPS al mapa
+              </button>
+            ` : (p.mapped ? `<div style="font-size:11px;color:#86efac;margin-bottom:8px;">✅ Ubicación marcada en el mapa</div>` : '')}
+            <textarea class="txt" data-minh="68" style="min-height:68px !important;margin-bottom:0;" placeholder="Descripción o dedicatoria de esta foto..."
+              oninput="autoGrowTxt(this);D.photos[${i}].caption=this.value;saveDraftLocal()">${esc(p.caption || '')}</textarea>
+          </div>
+        `).join('')}
       </div>
     `;
   } else if (step === 3) {
-    D.places = [...(D.places || [])].sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`));
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 8px;">4. Lugares en el mapa 📍</h2>
+      <h2 class="serif" style="font-size:26px;margin:0 0 8px;">4. Mapa de lugares especiales 📍</h2>
       <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
-        Toca el mapa para ubicar el punto, escribe qué pasó allí y el mensaje secreto al darle clic. Cada punto se guarda al instante.
+        Toca el mapa para ubicar el sitio, escribe qué pasó allí y el mensaje secreto que verá al darle clic al pin.
       </p>
       <div id="wiz-love-map" class="picker-map-box"></div>
-      <div id="wiz-coords-lbl" style="font-size:11px;color:var(--gold);margin-bottom:8px;">📍 ${wizLat}, ${wizLng}</div>
+      <div style="font-size:11px;color:var(--gold);margin-bottom:8px;" id="wiz-coords-lbl">📍 ${wizLat}, ${wizLng}</div>
 
-      <input id="wiz-place-title" class="inp" placeholder="Nombre del lugar (Ej: Café donde nos vimos)" />
+      <label class="lbl">Nombre del sitio</label>
+      <input id="wiz-place-title" class="inp" placeholder="Ej: El café donde nos vimos por primera vez" />
+      <label class="lbl">Fecha</label>
       <input id="wiz-place-date" class="inp" type="date" value="${esc(D.startDate)}" />
-      <textarea id="wiz-place-desc" class="txt" style="min-height:62px;" placeholder="Lo que sucedió en este lugar..."></textarea>
-      <textarea id="wiz-place-msg" class="txt" style="min-height:62px;" placeholder="💌 Mensaje especial cuando se le dé clic en el sitio..."></textarea>
-      <button type="button" class="btn-gold" style="width:100%;justify-content:center;margin-bottom:12px;" onclick="addWizardPlace()">
-        + Guardar este punto en el mapa 📍
-      </button>
+      <label class="lbl">¿Qué sucedió en ese lugar?</label>
+      <textarea id="wiz-place-desc" class="txt" style="min-height:64px;" placeholder="Describe lo que pasó ese día..."></textarea>
+      <label class="lbl">💌 Mensaje al darle clic en el mapa</label>
+      <textarea id="wiz-place-msg" class="txt" style="min-height:64px;" placeholder="Mensaje romántico que aparecerá al tocar el pin..."></textarea>
 
-      ${(D.places || []).map((pl, idx) => {
-        const plDate = normalizeDateOnly(pl.date);
-        const wizMatchingPhotos = (D.photos || []).filter(ph => plDate && normalizeDateOnly(ph.date) === plDate && ph.url);
-        return `
-          <div class="mimo-card by-sebastian" style="padding:10px 12px;margin-bottom:8px;font-size:12px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong>📍 ${esc(pl.title)}</strong>
-              <button type="button" class="btn-ghost" style="padding:3px 8px;font-size:10px;" onclick="removeWizardPlace(${idx})">Quitar</button>
-            </div>
-            <div style="color:var(--gold);font-size:11px;">
-              📅 ${fmtDate(pl.date, pl.time)} ${wizMatchingPhotos.length > 0 ? `· 📸 ${wizMatchingPhotos.length} ${wizMatchingPhotos.length === 1 ? 'foto unida' : 'fotos unidas'}` : ''}
-            </div>
-            ${wizMatchingPhotos.length > 0 ? `
-              <div style="display:flex;gap:6px;overflow-x:auto;margin:6px 0;">
-                ${wizMatchingPhotos.map(ph => `<img src="${esc(ph.url)}" style="width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--gold);flex-shrink:0;" />`).join('')}
-              </div>
-            ` : ''}
-            <div style="margin-top:3px;">${esc(pl.description)}</div>
-            ${pl.click_message ? `<div style="font-style:italic;color:#fbcfe8;margin-top:3px;">💌 “${esc(pl.click_message)}”</div>` : ''}
+      <button type="button" class="btn-ivory" style="width:100%;margin-bottom:14px;" onclick="addWizardPlace()">+ Guardar este punto en el mapa 📍</button>
+
+      ${(D.places || []).map((pl, idx) => `
+        <div class="mimo-card by-sebastian" style="padding:12px 14px;margin-bottom:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>📍 ${esc(pl.title)}</strong>
+            <button type="button" class="btn-ghost" style="padding:3px 9px;font-size:11px;" onclick="removeWizardPlace(${idx})">✕</button>
           </div>
-        `;
-      }).join('')}
+          <div style="font-size:11px;color:var(--gold);margin:3px 0;">📅 ${fmtDate(pl.date, pl.time)}</div>
+          <div style="font-size:12px;color:var(--ivory-soft);">${esc(pl.description)}</div>
+          ${pl.click_message ? `<div style="font-size:12px;color:var(--gold);margin-top:4px;font-style:italic;">💌 “${esc(pl.click_message)}”</div>` : ''}
+        </div>
+      `).join('')}
     `;
   } else if (step === 4) {
     bodyHtml = `
       <h2 class="serif" style="font-size:26px;margin:0 0 12px;">5. Canción de fondo ♪</h2>
       <label class="lbl">Título de la canción</label>
       <input id="w-song-title" class="inp" value="${esc(D.songTitle)}" />
-      <label class="lbl">Sube un archivo MP3 / M4A (se guarda al pasar de paso)</label>
+      <label class="lbl">Sube tu archivo MP3 / M4A</label>
       <input id="w-song-file" class="inp" type="file" accept="audio/*" />
-      <label class="lbl">O pega el enlace directo al archivo .mp3</label>
-      <input id="w-song-url" class="inp" placeholder="https://.../cancion.mp3" value="${esc(D.songUrl)}" />
-      ${D.songUrl ? `<div style="font-size:12px;color:#86efac;">✅ Canción cargada en la nube</div>` : ''}
+      <label class="lbl">O pega un enlace directo MP3</label>
+      <input id="w-song-url" class="inp" value="${esc(D.songUrl || '')}" placeholder="https://..." />
+      ${D.songUrl ? `<div style="font-size:12px;color:#86efac;">✅ Canción ya subida en la nube</div>` : ''}
     `;
   } else if (step === 5) {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">6. Vales de amor iniciales 🎟️</h2>
-      <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">Puedes dejarlos sin límite de tiempo o ponerles una fecha opcional. Luego ambos podrán crear más vales desde la app.</p>
-      <div id="w-vales-list">
-        ${(D.vales || []).map((v, i) => `
-          <div class="mimo-card" style="padding:12px;margin-bottom:8px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-              <span style="font-size:11px;color:var(--gold);font-weight:700;">🎟️ Vale #${i + 1}</span>
-              ${(D.vales || []).length > 1 ? `<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:10px;" onclick="D.vales.splice(${i},1);saveDraftLocal();renderWizard();">Quitar</button>` : ''}
+      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">6. Cuponera de vales de amor 🎟️</h2>
+      <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
+        El <b>Título</b> será el mensaje secreto que se revela cuando ella canjee el vale con sus puntos (arranca con ⭐ 1.000 pts).
+      </p>
+      ${(D.vales || []).map((v, i) => `
+        <div class="mimo-card" style="padding:12px;margin-bottom:10px;">
+          <div style="display:grid;grid-template-columns:1fr 100px;gap:8px;">
+            <div>
+              <label class="lbl">🔒 Título secreto del vale #${i + 1}</label>
+              <textarea class="txt" data-minh="44" style="min-height:44px !important;" rows="1" placeholder="Ej: Vale por cena romántica"
+                oninput="autoGrowTxt(this);D.vales[${i}].title=this.value;saveDraftLocal()">${esc(v.title)}</textarea>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;">
-              <div>
-                <label class="lbl">Título del vale</label>
-                <textarea class="txt" data-minh="48" style="min-height:48px !important;" rows="1" placeholder="Título del vale" oninput="D.vales[${i}].title=this.value;saveDraftLocal();autoGrowTxt(this);">${esc(v.title)}</textarea>
-              </div>
-              <div>
-                <label class="lbl">Costo (pts)</label>
-                <input class="inp" type="number" min="0" step="10" value="${Number(v.points_cost ?? 100)}" oninput="D.vales[${i}].points_cost=parseInt(this.value,10)||0;saveDraftLocal();" />
-              </div>
+            <div>
+              <label class="lbl">Puntos ⭐</label>
+              <input class="inp" type="number" min="0" step="10" value="${Number(v.points_cost ?? 100)}"
+                oninput="D.vales[${i}].points_cost=parseInt(this.value,10)||0;saveDraftLocal()" />
             </div>
-            <label class="lbl">Descripción inicial (visible antes de canjear)</label>
-            <textarea class="txt" data-minh="56" style="min-height:56px !important;" rows="2" placeholder="Pista o descripción inicial del vale..." oninput="D.vales[${i}].description=this.value;saveDraftLocal();autoGrowTxt(this);">${esc(v.description)}</textarea>
-            <label class="lbl">🔒 Texto secreto (solo se revela al canjearlo)</label>
-            <textarea class="txt" data-minh="56" style="min-height:56px !important;" rows="2" placeholder="Ej: ¡Sorpresa! Incluye combo grande y postre..." oninput="D.vales[${i}].secret_description=this.value;saveDraftLocal();autoGrowTxt(this);">${esc(v.secret_description || '')}</textarea>
-            <label class="lbl">Vigencia o fechas del vale (opcional)</label>
-            <select class="inp" style="margin-bottom:${v.vale_date_mode ? '8px' : '0'};" onchange="D.vales[${i}].vale_date_mode=this.value;if(this.value&&!D.vales[${i}].vale_start_date)D.vales[${i}].vale_start_date=D.startDate;if(this.value&&!D.vales[${i}].vale_date)D.vales[${i}].vale_date=D.startDate;saveDraftLocal();renderWizard();">
-              <option value="" ${!v.vale_date_mode ? 'selected' : ''}>∞ Sin límite de tiempo</option>
-              <option value="range" ${v.vale_date_mode === 'range' ? 'selected' : ''}>🗓️ Desde tal día hasta tal día</option>
-              <option value="since" ${v.vale_date_mode === 'since' ? 'selected' : ''}>🚀 Inicia tal día (sin límite)</option>
-              <option value="until" ${v.vale_date_mode === 'until' ? 'selected' : ''}>⏳ Válido hasta...</option>
-              <option value="specific" ${v.vale_date_mode === 'specific' ? 'selected' : ''}>📅 Para un día específico</option>
-            </select>
-            ${v.vale_date_mode === 'range' ? `
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                <div>
-                  <label class="lbl">Inicia el</label>
-                  <input class="inp" style="margin-bottom:0;" type="date" value="${esc(v.vale_start_date || D.startDate)}" oninput="D.vales[${i}].vale_start_date=this.value;saveDraftLocal();" />
-                </div>
-                <div>
-                  <label class="lbl">Va hasta el</label>
-                  <input class="inp" style="margin-bottom:0;" type="date" value="${esc(v.vale_date || D.startDate)}" oninput="D.vales[${i}].vale_date=this.value;saveDraftLocal();" />
-                </div>
-              </div>
-            ` : v.vale_date_mode === 'since' ? `
-              <div>
-                <label class="lbl">Inicia el día</label>
-                <input class="inp" style="margin-bottom:0;" type="date" value="${esc(v.vale_start_date || D.startDate)}" oninput="D.vales[${i}].vale_start_date=this.value;saveDraftLocal();" />
-              </div>
-            ` : v.vale_date_mode ? `
-              <div>
-                <label class="lbl">${v.vale_date_mode === 'until' ? 'Válido hasta el' : 'Fecha para cumplirlo'}</label>
-                <input class="inp" style="margin-bottom:0;" type="date" value="${esc(v.vale_date || D.startDate)}" oninput="D.vales[${i}].vale_date=this.value;saveDraftLocal();" />
-              </div>
-            ` : ''}
           </div>
-        `).join('')}
-      </div>
-      <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:'',secret_description:'',points_cost:100,vale_date_mode:'',vale_start_date:'',vale_date:''});saveDraftLocal();renderWizard();">+ Añadir otro vale</button>
+          <label class="lbl">Pista o mensaje visible antes de canjear</label>
+          <textarea class="txt" data-minh="52" style="min-height:52px !important;margin-bottom:6px;"
+            oninput="autoGrowTxt(this);D.vales[${i}].description=this.value;saveDraftLocal()">${esc(v.description)}</textarea>
+          <label class="lbl">Detalle extra al desbloquear (opcional)</label>
+          <textarea class="txt" data-minh="48" style="min-height:48px !important;margin-bottom:0;" placeholder="Nota extra al desbloquear..."
+            oninput="autoGrowTxt(this);D.vales[${i}].secret_description=this.value;saveDraftLocal()">${esc(v.secret_description || '')}</textarea>
+        </div>
+      `).join('')}
+      <button type="button" class="btn-ghost" onclick="D.vales.push({title:'',description:'',points_cost:100,secret_description:''});saveDraftLocal();renderWizard();">+ Añadir otro vale</button>
     `;
-  } else if (step === 6) {
+  } else {
     bodyHtml = `
-      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">7. Clave secreta y Publicar 🔒</h2>
-      <label class="lbl">Pregunta final</label>
+      <h2 class="serif" style="font-size:26px;margin:0 0 12px;">7. Pregunta final y clave secreta 🔒</h2>
+      <label class="lbl">La gran pregunta</label>
       <input id="w-question" class="inp" value="${esc(D.question)}" />
-      <label class="lbl">Asigna la clave secreta para entrar a la app</label>
-      <input id="w-pin" class="inp" type="text" placeholder="Ej: 0417" required />
+      <label class="lbl">Texto del botón Sí</label>
+      <input id="w-yes" class="inp" value="${esc(D.yesText)}" />
+      <label class="lbl">Clave secreta para desbloquear la página (por defecto: 0417)</label>
+      <input id="w-pin" class="inp" type="text" value="0417" placeholder="Ej: 0417" required />
       <label class="lbl">Pista de la clave</label>
       <input id="w-hint" class="inp" value="${esc(D.pinHint)}" />
-      <div id="publish-progress" style="font-size:13px;color:var(--gold);margin:10px 0;font-weight:600;"></div>
     `;
   }
 
   $('#root').innerHTML = `
     <div class="wrap">
       <div class="mimo-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <span class="micro">Configuración Inicial</span>
-          <span style="font-size:12px;color:var(--gold);">Paso ${step + 1} de ${totalSteps}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <span class="micro">Configuración Inicial · Paso ${step + 1} de ${totalSteps}</span>
+          <span style="font-size:12px;color:var(--gold);font-weight:700;">${pct}%</span>
         </div>
-        <div id="wiz-cloud-status" style="font-size:11px;color:#86efac;margin-bottom:8px;">
-          ☁️ Autoguardado activo en cada paso
-        </div>
-        <div style="height:5px;background:rgba(253,246,238,0.15);border-radius:99px;overflow:hidden;margin-bottom:18px;">
+        <div style="height:5px;background:rgba(253,246,238,0.14);border-radius:99px;overflow:hidden;margin-bottom:10px;">
           <div style="height:100%;width:${pct}%;background:var(--gold);transition:width 0.3s ease;"></div>
         </div>
+        <div id="wiz-cloud-status" style="font-size:11px;color:#86efac;margin-bottom:14px;">☁️ Sincronizado con Supabase</div>
 
         ${bodyHtml}
 
-        <div style="display:flex;justify-content:space-between;gap:10px;margin-top:18px;">
-          ${step > 0 ? `<button id="btn-wiz-prev" type="button" class="btn-ghost" onclick="wizardNav(-1)">← Atrás</button>` : `<span></span>`}
+        <div style="display:flex;justify-content:space-between;gap:10px;margin-top:20px;">
+          ${step > 0 ? `<button type="button" class="btn-ghost" onclick="prevWiz()">← Atrás</button>` : `<span></span>`}
           ${step < totalSteps - 1
-            ? `<button id="btn-wiz-next" type="button" class="btn-ivory" onclick="wizardNav(1)">Guardar y Siguiente →</button>`
-            : `<button id="btn-final-publish" type="button" class="btn-ivory" onclick="publishApp()">Finalizar y Publicar ✨</button>`
+            ? `<button type="button" id="btn-wiz-next" class="btn-ivory" onclick="nextWiz()">Guardar y continuar →</button>`
+            : `<button type="button" id="btn-publish" class="btn-gold" onclick="publishApp()">✨ Guardar y publicar página</button>`
           }
         </div>
       </div>
     </div>
   `;
 
-  requestAnimationFrame(() => bindAllAutoGrow(document));
   if (step === 2 && $('#w-photo-files')) {
     $('#w-photo-files').onchange = (e) => handleWizardPhotoFiles(e.target.files);
   }
   if (step === 3) {
     setTimeout(initWizardMap, 50);
   }
+  bindAllAutoGrow($('#root'));
 }
 
 function captureWizardStep() {
   if (step === 0) {
-    D.his = ($('#w-his')?.value || 'Sebastian').trim();
-    D.her = ($('#w-her')?.value || 'Catalina').trim();
+    D.his = $('#w-his')?.value.trim() || 'Sebastian';
+    D.her = $('#w-her')?.value.trim() || 'Catalina';
     D.startDate = $('#w-date')?.value || D.startDate;
   } else if (step === 1) {
-    D.letter = $('#w-letter')?.value || '';
-    D.loveReasons = ($('#w-reasons')?.value || '').split('\n').map(s => s.trim()).filter(Boolean);
+    D.letter = $('#w-letter')?.value.trim() || '';
+    const rawR = $('#w-reasons')?.value || '';
+    D.loveReasons = rawR.split('\n').map(x => x.trim()).filter(Boolean);
   } else if (step === 4) {
-    D.songTitle = ($('#w-song-title')?.value || 'Nuestra canción').trim();
-    const u = ($('#w-song-url')?.value || '').trim();
-    if (/youtube\.com|youtu\.be/i.test(u)) {
-      toast('⚠️ Los enlaces de YouTube no suenan directo; sube un MP3 o pega enlace .mp3', true);
-    } else {
-      D.songUrl = u;
-    }
-    const af = $('#w-song-file')?.files?.[0];
-    if (af) D.songFile = af;
+    D.songTitle = $('#w-song-title')?.value.trim() || 'Nuestra canción';
+    const urlVal = $('#w-song-url')?.value.trim();
+    if (urlVal) D.songUrl = urlVal;
+    const f = $('#w-song-file')?.files[0];
+    if (f) D.songFile = f;
   } else if (step === 6) {
-    D.question = ($('#w-question')?.value || '¿Quieres ser mi novia?').trim();
-    D.pinHint = ($('#w-hint')?.value || '').trim();
+    D.question = $('#w-question')?.value.trim() || '¿Quieres ser mi novia?';
+    D.yesText = $('#w-yes')?.value.trim() || 'Sí, acepto ❤️';
+    D.pinHint = $('#w-hint')?.value.trim() || '04 (primer beso) + 17 (primera noche juntos)';
   }
   saveDraftLocal();
 }
 
-window.wizardNav = async (dir) => {
+window.prevWiz = async () => {
+  captureWizardStep();
+  step = Math.max(0, step - 1);
+  renderWizard();
+};
+
+window.nextWiz = async () => {
   if (wizSyncing) return;
   wizSyncing = true;
-  captureWizardStep();
-
-  const nextBtn = $('#btn-wiz-next');
-  const prevBtn = $('#btn-wiz-prev');
-  if (nextBtn) { nextBtn.disabled = true; nextBtn.textContent = 'Guardando...'; }
-  if (prevBtn) prevBtn.disabled = true;
-
+  const btn = $('#btn-wiz-next');
+  if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
   try {
-    step = Math.max(0, Math.min(6, step + dir));
+    captureWizardStep();
     await syncWizardToCloud('☁️ Guardando paso en Supabase...');
+    step += 1;
+    renderWizard();
   } catch (err) {
-    toast('Aviso al guardar paso: ' + err.message, true);
+    toast(err.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = 'Guardar y continuar →'; }
   } finally {
     wizSyncing = false;
-    renderWizard();
   }
 };
 
 window.publishApp = async () => {
   if (isPublishing) return;
   captureWizardStep();
-
-  const rawPin = ($('#w-pin')?.value || '').trim();
-  if (!rawPin) {
-    toast('Escribe una clave secreta antes de publicar 🔒', true);
+  const pinRaw = ($('#w-pin')?.value || '0417').trim();
+  if (!pinRaw) {
+    toast('Por favor define una clave secreta para entrar 🔒', true);
     return;
   }
 
   isPublishing = true;
-  const btn = $('#btn-final-publish');
-  const prog = $('#publish-progress');
-  if (btn) { btn.disabled = true; btn.textContent = 'Publicando...'; }
+  const btn = $('#btn-publish');
+  if (btn) { btn.disabled = true; btn.textContent = 'Publicando en Supabase...'; }
 
   try {
-    if (prog) prog.textContent = '1/3 Sincronizando fotos y lugares... 📸📍';
-    await syncWizardToCloud('☁️ Sincronizando...');
+    await syncWizardToCloud('☁️ Subiendo archivos y configurando...');
+    const pinHash = await hashPin(pinRaw);
 
-    if (prog) prog.textContent = '2/3 Guardando cuponera de vales... 🎟️';
-    const existingVales = await DB.list('vales');
-    if (existingVales.length === 0) {
-      for (const v of (D.vales || [])) {
-        if (v.title && v.title.trim()) {
-          await DB.add('vales', {
-            title: v.title.trim(),
-            description: (v.description || '').trim(),
-            secret_description: (v.secret_description || '').trim(),
-            points_cost: Number(v.points_cost ?? 100),
-            vale_date_mode: v.vale_date_mode || '',
-            vale_start_date: (v.vale_date_mode === 'range' || v.vale_date_mode === 'since') ? (v.vale_start_date || '') : '',
-            vale_date: (v.vale_date_mode === 'range' || v.vale_date_mode === 'until' || v.vale_date_mode === 'specific') ? (v.vale_date || '') : '',
-            redeemed: false,
-            created_by: 'sebastian'
-          });
-        }
+    for (const v of (D.vales || [])) {
+      if (v.title && v.title.trim()) {
+        await DB.add('vales', {
+          title: v.title.trim(),
+          description: v.description.trim(),
+          secret_description: (v.secret_description || '').trim(),
+          points_cost: Number(v.points_cost ?? 100),
+          redeemed: false,
+          created_by: 'sebastian'
+        });
       }
     }
 
-    if (prog) prog.textContent = '3/3 Sellando app con tu clave secreta... 🔒';
-    const hashed = await hashPin(rawPin);
     await DB.setCfg({
       is_configured: true,
-      access_pin: hashed,
+      access_pin: pinHash,
       pin_hint: D.pinHint,
       is_girlfriend: false,
+      official_date: null,
       data: {
+        ...(C?.data || {}),
         his: D.his,
         her: D.her,
         startDate: D.startDate,
@@ -4590,123 +4816,52 @@ window.publishApp = async () => {
         question: D.question,
         yesText: D.yesText,
         heartbeats: [],
-        pointsLedger: C?.data?.pointsLedger || [
-          {
-            id: 'init-1000',
-            delta: 1000,
-            reason: 'Bono inicial de bienvenida por ser la mejor novia del mundo 💖✨',
-            by: 'sebastian',
-            at: new Date().toISOString()
-          }
-        ],
         meta: C?.data?.meta || {}
       }
     });
 
+    localStorage.removeItem('mimo_draft_v4');
     state.recuerdos = await DB.list('recuerdos');
-    state.vales = await DB.list('vales');
     state.lugares = await DB.list('lugares');
+    state.vales = await DB.list('vales');
     state.cartas = await DB.list('cartas');
 
-    isPublishing = false;
-    toast('¡App publicada con éxito! 🎉❤️');
-    renderLockScreen();
+    unlocked = true;
+    if (window.confetti) window.confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
+    toast('¡Página publicada y guardada en Supabase! ❤️✨');
+    renderProfileSelector();
   } catch (err) {
+    console.error('Error publicando:', err);
+    toast(err.message || 'Ocurrió un error al publicar. Revisa tu conexión.', true);
+    if (btn) { btn.disabled = false; btn.textContent = '✨ Guardar y publicar página'; }
+  } finally {
     isPublishing = false;
-    if (btn) { btn.disabled = false; btn.textContent = 'Reintentar Publicar ✨'; }
-    if (prog) prog.textContent = '⚠️ ' + err.message;
-    toast(err.message, true);
   }
 };
 
-// ============================================================================
-// ARRANQUE DE LA APLICACIÓN (RECUPERA BORRADOR DE SUPABASE SI NO ESTÁ SELLADA)
-// ============================================================================
-(async function boot() {
+// ---------- Inicialización ----------
+async function init() {
   injectAssets();
-  await initPWA();
-  const modalEl = $('#modal');
-  if (modalEl && !modalEl.dataset.obsBound) {
-    modalEl.dataset.obsBound = '1';
-    new MutationObserver(() => requestAnimationFrame(() => bindAllAutoGrow(modalEl)))
-      .observe(modalEl, { childList: true, subtree: true });
+  initPWA();
+
+  C = await DB.cfg();
+  state.recuerdos = await DB.list('recuerdos');
+  state.lugares = await DB.list('lugares');
+  state.vales = await DB.list('vales');
+  state.cartas = await DB.list('cartas');
+
+  if (!C?.is_configured && C?.data) {
+    D = { ...D, ...C.data };
+    if (typeof C.data.draftStep === 'number') step = C.data.draftStep;
   }
 
+  subscribeRealtime();
 
-  $('#root').innerHTML = `
-    <div class="lock-screen">
-      <div style="text-align:center;">
-        <div class="heart-padlock">❤️</div>
-        <p class="serif italic" style="font-size:18px;color:var(--ivory-soft);">Cargando nuestra historia...</p>
-      </div>
-    </div>
-  `;
-
-  try {
-    C = await DB.cfg();
-    const [rec, lug, val, car] = await Promise.all([
-      DB.list('recuerdos'),
-      DB.list('lugares'),
-      DB.list('vales'),
-      DB.list('cartas')
-    ]);
-    state.recuerdos = rec;
-    state.lugares = lug;
-    state.vales = val;
-    state.cartas = car;
-
-    if (C && C.is_configured) {
-      subscribeRealtime();
-      renderLockScreen();
-    } else {
-      // Recuperar borrador guardado en Supabase para que nunca tengas que volver a llenar nada
-      if (C && C.data) {
-        D.his = C.data.his || D.his;
-        D.her = C.data.her || D.her;
-        D.startDate = C.data.startDate || D.startDate;
-        D.songTitle = C.data.songTitle || D.songTitle;
-        D.songUrl = C.data.songUrl || D.songUrl;
-        D.letter = C.data.letter || D.letter;
-        if (Array.isArray(C.data.loveReasons) && C.data.loveReasons.length) D.loveReasons = C.data.loveReasons;
-        D.question = C.data.question || D.question;
-        D.pinHint = C.pin_hint || D.pinHint;
-        if (typeof C.data.draftStep === 'number') step = C.data.draftStep;
-      }
-      if (rec.length > 0) {
-        D.photos = sortByDateAsc('recuerdos', rec).map(r => {
-          const m = getItemMeta('recuerdos', r);
-          return {
-            id: r.id,
-            url: r.url || r.image_url || '',
-            date: m.memory_date || D.startDate,
-            time: m.memory_time || '',
-            lat: m.lat ?? null,
-            lng: m.lng ?? null,
-            caption: m.caption || r.title || '',
-            mapped: false
-          };
-        });
-      }
-      if (lug.length > 0) {
-        D.places = sortByDateAsc('lugares', lug).map(l => {
-          const m = getItemMeta('lugares', l);
-          return {
-            id: l.id,
-            title: l.title || '',
-            date: m.memory_date || D.startDate,
-            time: m.memory_time || '',
-            description: m.description || l.description || '',
-            click_message: m.click_message || '',
-            lat: m.lat ?? null,
-            lng: m.lng ?? null
-          };
-        });
-      }
-      saveDraftLocal();
-      renderWizard();
-    }
-  } catch (e) {
-    console.error('Boot error:', e);
+  if (C?.is_configured) {
+    renderLockScreen();
+  } else {
     renderWizard();
   }
-})();
+}
+
+init();
