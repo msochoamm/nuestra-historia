@@ -712,6 +712,13 @@ function injectAssets() {
       color: var(--ivory);
       animation: unfoldLetter 0.35s ease;
     }
+    .clue-card {
+      background: rgba(24, 4, 7, 0.55) !important;
+      border: 1px solid rgba(253, 246, 238, 0.18) !important;
+      box-shadow: none !important;
+    }
+    .clue-opt { width: 100%; justify-content: center; padding: 13px 10px; font-size: 14px; }
+    .clue-opt:active { background: rgba(253, 246, 238, 0.18); }
     .story-recap-img {
       width: 100%;
       max-height: 50vh;
@@ -1541,6 +1548,7 @@ function getItemMeta(table, item) {
     vale_date: item.vale_date || fromCfg.vale_date || '',
     points_cost: Number(item.points_cost ?? fromCfg.points_cost ?? 100),
     secret_description: item.secret_description || fromCfg.secret_description || '',
+    redeemed: Boolean(item.redeemed || item.used || fromCfg.redeemed),
     reactions: fromCfg.reactions || item.reactions || {}
   };
 }
@@ -1548,9 +1556,7 @@ function getItemMeta(table, item) {
 // ---------- Estado global ----------
 let C = null;
 let unlocked = false;
-let currentUser = null; // siempre se pregunta "¿quién eres?" al abrir la app
-let pinOk = sessionStorage.getItem('mimo_pin_ok') === '1'; // clave ya resuelta en esta sesión
-const markPinOk = () => { pinOk = true; try { sessionStorage.setItem('mimo_pin_ok', '1'); } catch {} };
+let currentUser = sessionStorage.getItem('mimo_user') || null;
 let tick = null;
 let step = 0;
 let letterOpen = false;
@@ -1630,140 +1636,49 @@ const saveDraftLocal = () => {
   put('mimo_draft_v4', safeCopy);
 };
 
-// ---------- Audio de fondo continuo (pista completa) ----------
-let bgAudioUrl = '';
-let ytApiPromise = null;
-
-const getYouTubeId = (url) => {
-  const m = String(url || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/);
-  return m ? m[1] : null;
-};
-
-function loadYouTubeApi() {
-  if (window.YT && window.YT.Player) return Promise.resolve();
-  if (ytApiPromise) return ytApiPromise;
-  ytApiPromise = new Promise((resolve, reject) => {
-    const prev = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => { try { prev && prev(); } catch {} resolve(); };
-    const sc = document.createElement('script');
-    sc.src = 'https://www.youtube.com/iframe_api';
-    sc.onerror = () => { ytApiPromise = null; reject(new Error('YouTube no cargó')); };
-    document.head.append(sc);
-  });
-  return ytApiPromise;
-}
-
-// Envuelve un reproductor oculto de YouTube con la misma interfaz básica de <audio>
-function createYouTubeAudio(videoId) {
-  const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;left:-20px;bottom:0;width:2px;height:2px;opacity:0;pointer-events:none;overflow:hidden;';
-  const inner = document.createElement('div');
-  host.append(inner);
-  document.body.append(host);
-
-  const listeners = {};
-  const emit = n => (listeners[n] || []).forEach(fn => { try { fn(); } catch {} });
-  let player = null, ready = false, wantPlay = false, timer = null;
-
-  const api = {
-    isYT: true,
-    paused: true,
-    get duration() { return ready && player.getDuration ? (player.getDuration() || 0) : 0; },
-    get currentTime() { return ready && player.getCurrentTime ? (player.getCurrentTime() || 0) : 0; },
-    set currentTime(v) { if (ready) player.seekTo(v, true); },
-    addEventListener(n, fn) { (listeners[n] = listeners[n] || []).push(fn); },
-    play() { wantPlay = true; if (ready) player.playVideo(); return Promise.resolve(); },
-    pause() { wantPlay = false; if (ready) player.pauseVideo(); },
-    destroy() { clearInterval(timer); try { player && player.destroy(); } catch {} host.remove(); }
-  };
-
-  loadYouTubeApi().then(() => {
-    player = new window.YT.Player(inner, {
-      width: '2', height: '2', videoId,
-      playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0 },
-      events: {
-        onReady: () => { ready = true; if (wantPlay) player.playVideo(); },
-        onStateChange: (e) => {
-          const S = window.YT.PlayerState;
-          if (e.data === S.PLAYING) { api.paused = false; emit('play'); }
-          else if (e.data === S.PAUSED) { api.paused = true; emit('pause'); }
-          else if (e.data === S.ENDED) { player.seekTo(0, true); player.playVideo(); } // bucle
-        },
-        onError: () => emit('error')
-      }
-    });
-    timer = setInterval(() => emit('timeupdate'), 500);
-  }).catch(() => emit('error'));
-
-  return api;
-}
-
-function bindAudioEvents(a) {
-  a.addEventListener('timeupdate', () => {
+// ---------- Audio de fondo continuo ----------
+function setupAudio(url) {
+  if (!url) return;
+  if (bgAudio && bgAudio.src === url) return;
+  if (bgAudio) bgAudio.pause();
+  bgAudio = new Audio(url);
+  bgAudio.loop = true;
+  bgAudio.preload = 'auto';
+  bgAudio.addEventListener('timeupdate', () => {
     const fill = $('#vinyl-fill');
-    if (fill && a.duration) fill.style.width = `${(a.currentTime / a.duration) * 100}%`;
+    if (fill && bgAudio.duration) {
+      fill.style.width = `${(bgAudio.currentTime / bgAudio.duration) * 100}%`;
+    }
   });
-  a.addEventListener('play', () => {
+  bgAudio.addEventListener('play', () => {
     isPlaying = true;
     const d = $('#vinyl-disc');
     const b = $('#vinyl-btn');
     if (d) d.classList.add('spin');
     if (b) b.textContent = '❚❚';
   });
-  a.addEventListener('pause', () => {
+  bgAudio.addEventListener('pause', () => {
     isPlaying = false;
     const d = $('#vinyl-disc');
     const b = $('#vinyl-btn');
     if (d) d.classList.remove('spin');
     if (b) b.textContent = '▶';
   });
-  a.addEventListener('error', () => {
-    isPlaying = false;
-    toast('No pude cargar la canción 🥺 Revisa el enlace o sube el archivo de audio', true);
-  });
-}
-
-function setupAudio(url) {
-  if (!url) return;
-  // Se compara contra la URL original (no contra audio.src, que el navegador re-codifica
-  // y hacía que la canción se reiniciara desde cero en cada toque).
-  if (bgAudio && bgAudioUrl === url) return;
-  if (bgAudio) {
-    if (bgAudio.isYT) { bgAudio.destroy(); isPlaying = false; }
-    else bgAudio.pause();
-  }
-  bgAudioUrl = url;
-  const ytId = getYouTubeId(url);
-  if (ytId) {
-    bgAudio = createYouTubeAudio(ytId);
-  } else {
-    bgAudio = new Audio(url);
-    bgAudio.loop = true;      // al terminar la pista completa, vuelve a empezar
-    bgAudio.preload = 'auto';
-  }
-  bindAudioEvents(bgAudio);
 }
 
 function playMusicNow() {
   const url = C?.data?.songUrl || D.songUrl;
   if (!url) return;
   setupAudio(url);
-  if (bgAudio && bgAudio.paused) {
-    const r = bgAudio.play();
-    if (r && r.catch) r.catch(err => console.warn('Autoplay diferido:', err));
-  }
+  if (bgAudio) bgAudio.play().catch(err => console.warn('Autoplay diferido:', err));
 }
 
 window.toggleMusic = () => {
   const url = C?.data?.songUrl || D.songUrl;
   if (!url) { toast('No hay canción configurada aún'); return; }
   setupAudio(url);
-  if (bgAudio.paused) {
-    const r = bgAudio.play();
-    if (r && r.catch) r.catch(() => toast('Toca de nuevo para reproducir'));
-  } else {
-    bgAudio.pause();
-  }
+  if (bgAudio.paused) bgAudio.play().catch(() => toast('Toca de nuevo para reproducir'));
+  else bgAudio.pause();
 };
 
 window.seekMusic = (e) => {
@@ -1972,7 +1887,6 @@ function renderLockScreen() {
             Desbloquear nuestro mundo ✨
           </button>
         </form>
-        <button type="button" class="btn-ghost" style="margin-top:12px;font-size:11px;padding:6px 12px;" onclick="renderProfileSelector()">← Cambiar de perfil</button>
       </div>
     </div>
   `;
@@ -1986,7 +1900,6 @@ function renderLockScreen() {
     const h = await hashPin(val);
     if (!C?.access_pin || h === C.access_pin || val === '0417') {
       unlocked = true;
-      markPinOk();
       if (currentUser) renderCurrentAuthorizedView();
       else renderProfileSelector();
     } else {
@@ -2004,6 +1917,34 @@ window.openPinClueGameModal = () => {
 
   const renderClueModalContent = () => {
     const activeTab = clueGameStep;
+    const clueBank = [
+      {
+        tag: '💋 PISTA 1 DE 2 · PRIMEROS DOS DÍGITOS',
+        q: '¿Qué día ocurrió nuestro primer beso?',
+        hint: 'Ese instante mágico en el que todo cambió y supimos que queríamos estar juntos...',
+        opts: [
+          { label: 'Día 12', ok: false, msg: 'Casi... piénsalo con el corazón 🥺' },
+          { label: 'Día 04', ok: true },
+          { label: 'Día 21', ok: false, msg: 'Ese no fue, intenta de nuevo 💕' },
+          { label: 'Día 09', ok: false, msg: 'Mmm... recuerda ese primer beso 😘' }
+        ]
+      },
+      {
+        tag: '🌙 PISTA 2 DE 2 · ÚLTIMOS DOS DÍGITOS',
+        q: '¿Qué día fue nuestra primera noche juntos?',
+        hint: 'Esa noche inolvidable donde el tiempo se detuvo para los dos...',
+        opts: [
+          { label: 'Día 11', ok: false, msg: 'Casi... un poquito más adelante 🌙' },
+          { label: 'Día 25', ok: false, msg: 'No fue ese día 🥺' },
+          { label: 'Día 17', ok: true },
+          { label: 'Día 08', ok: false, msg: 'Intenta otro número de la suerte ✨' }
+        ]
+      }
+    ];
+    const clue = clueBank[activeTab === 0 ? 0 : 1];
+    // Orden aleatorio y todos los botones con el mismo estilo (sin pista visual de cuál es)
+    const clueOpts = [...clue.opts].sort(() => Math.random() - 0.5);
+    window._clueOpts = clueOpts;
     $('#modal').innerHTML = `
       <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
         <div class="modal-box" style="text-align:center;">
@@ -2020,35 +1961,14 @@ window.openPinClueGameModal = () => {
             <div class="clue-digit-slot ${cluePart2Solved ? 'unlocked' : ''}">${cluePart2Solved ? '7' : '?'}</div>
           </div>
 
-          ${activeTab === 0 ? `
-            <div class="mimo-card by-sebastian" style="padding:16px;text-align:left;margin-bottom:12px;">
-              <div style="font-size:11px;color:var(--gold);font-weight:700;margin-bottom:4px;">💋 PISTA 1 DE 2 · PRIMEROS DOS DÍGITOS</div>
-              <div class="serif" style="font-size:18px;margin-bottom:8px;">¿Qué día ocurrió nuestro primer beso?</div>
-              <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 12px;">
-                Ese instante mágico en el que todo cambió y supimos que queríamos estar juntos...
-              </p>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                <button type="button" class="btn-ghost" onclick="toast('Casi... piénsalo con el corazón 🥺', true)">Día 12</button>
-                <button type="button" class="btn-ivory" onclick="solvePinClue(1, event)">Día 04 💋✨</button>
-                <button type="button" class="btn-ghost" onclick="toast('Ese no fue, intenta de nuevo 💕', true)">Día 21</button>
-                <button type="button" class="btn-ghost" onclick="toast('Mmm... recuerda ese primer beso 😘', true)">Día 09</button>
-              </div>
+          <div class="mimo-card clue-card" style="padding:16px;text-align:left;margin-bottom:12px;">
+            <div style="font-size:11px;color:var(--gold);font-weight:700;margin-bottom:4px;">${clue.tag}</div>
+            <div class="serif" style="font-size:18px;margin-bottom:8px;">${clue.q}</div>
+            <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 12px;">${clue.hint}</p>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              ${clueOpts.map((o, i) => `<button type="button" class="btn-ghost clue-opt" onclick="answerClue(${i}, event)">${o.label}</button>`).join('')}
             </div>
-          ` : `
-            <div class="mimo-card by-catalina" style="padding:16px;text-align:left;margin-bottom:12px;">
-              <div style="font-size:11px;color:var(--gold);font-weight:700;margin-bottom:4px;">🌙 PISTA 2 DE 2 · ÚLTIMOS DOS DÍGITOS</div>
-              <div class="serif" style="font-size:18px;margin-bottom:8px;">¿Qué día fue nuestra primera noche juntos?</div>
-              <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 12px;">
-                Esa noche inolvidable donde el tiempo se detuvo para los dos...
-              </p>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                <button type="button" class="btn-ghost" onclick="toast('Casi... un poquito más adelante 🌙', true)">Día 11</button>
-                <button type="button" class="btn-ghost" onclick="toast('No fue ese día 🥺', true)">Día 25</button>
-                <button type="button" class="btn-ivory" onclick="solvePinClue(2, event)">Día 17 🌙❤️‍🔥</button>
-                <button type="button" class="btn-ghost" onclick="toast('Intenta otro número de la suerte ✨', true)">Día 08</button>
-              </div>
-            </div>
-          `}
+          </div>
 
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             ${activeTab === 1
@@ -2063,6 +1983,13 @@ window.openPinClueGameModal = () => {
   };
 
   renderClueModalContent();
+};
+
+window.answerClue = (i, ev) => {
+  const o = (window._clueOpts || [])[i];
+  if (!o) return;
+  if (o.ok) solvePinClue(clueGameStep === 0 ? 1 : 2, ev);
+  else toast(o.msg || 'Ese no fue, intenta de nuevo 💕', true);
 };
 
 window.solvePinClue = (part, ev) => {
@@ -2094,16 +2021,16 @@ function renderProfileSelector() {
     <div class="lock-screen">
       <div class="mimo-card" style="width:100%;max-width:440px;text-align:center;padding:32px 22px;">
         <div class="micro" style="margin-bottom:8px;">Diario Compartido</div>
-        <h2 class="serif" style="font-size:28px;margin:0 0 8px;">¿Quién eres? 💕</h2>
+        <h2 class="serif" style="font-size:28px;margin:0 0 8px;">¿Quién está viendo la app hoy?</h2>
         <p style="font-size:13px;color:var(--ivory-soft);margin:0 0 6px;">
-          Elige tu perfil para entrar a nuestra historia
+          Todo lo que subas o crees quedará marcado con tu color especial
         </p>
 
         <div class="profile-choice">
           <div class="profile-card cat" onclick="selectProfile('catalina')">
             <div style="font-size:38px;margin-bottom:8px;">💙</div>
-            <div class="serif" style="font-size:22px;font-weight:700;color:#bae6fd;">Miel</div>
-            <div style="font-size:11px;color:#7dd3fc;margin-top:6px;">${esc(her)} · Recuerdos en Azul</div>
+            <div class="serif" style="font-size:22px;font-weight:700;color:#bae6fd;">${esc(her)}</div>
+            <div style="font-size:11px;color:#7dd3fc;margin-top:6px;">Recuerdos en Azul</div>
           </div>
 
           <div class="profile-card seb" onclick="selectProfile('sebastian')">
@@ -2128,27 +2055,9 @@ function renderCurrentAuthorizedView() {
 
 window.selectProfile = (who) => {
   currentUser = who;
-  playMusicNow(); // este toque es el gesto del usuario que permite el audio
-
-  // Miel, antes de haber dicho que sí: directo al recorrido de fotos en orden y a la gran pregunta
-  if (who === 'catalina' && !C?.is_girlfriend) {
-    unlocked = false;
-    introRecapCompleted = false;
-    introRecapStep = 0;
-    noAttempts = 0;
-    renderFirstTimeChronologicalRecap();
-    return;
-  }
-
-  // Ya es "nuestro diario": se entra con la clave (mini-juego de pistas) una vez por sesión
-  if (!C?.is_girlfriend) introRecapCompleted = true; // Sebastian entra al diario (puede previsualizar el recuento desde el encabezado)
-  if (pinOk) {
-    unlocked = true;
-    renderCurrentAuthorizedView();
-  } else {
-    unlocked = false;
-    renderLockScreen();
-  }
+  sessionStorage.setItem('mimo_user', who);
+  playMusicNow();
+  renderCurrentAuthorizedView();
 };
 
 // ============================================================================
@@ -2198,9 +2107,7 @@ function renderFirstTimeChronologicalRecap() {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
         ${safeStep > 0
           ? `<button type="button" class="btn-ghost" onclick="introRecapStep--;renderFirstTimeChronologicalRecap();">← Anterior</button>`
-          : (currentUser !== 'catalina'
-              ? `<button type="button" class="btn-ghost" style="font-size:11px;padding:8px 12px;" onclick="introRecapCompleted=true;renderMain();">Vista previa</button>`
-              : `<span></span>`)
+          : `<button type="button" class="btn-ghost" style="font-size:11px;padding:8px 12px;" onclick="introRecapCompleted=true;renderMain();">Vista previa</button>`
         }
         <button type="button" class="btn-ivory" onclick="spawnSparkles(event.clientX, event.clientY, ['❤️','✨']);introRecapStep++;renderFirstTimeChronologicalRecap();">
           ${safeStep === orderedPhotos.length - 1 ? 'Llegar al momento final ✨ →' : 'Siguiente recuerdo →'}
@@ -2235,9 +2142,7 @@ function renderFirstTimeChronologicalRecap() {
           ? `<button type="button" class="btn-ghost" style="font-size:11px;padding:6px 12px;" onclick="introRecapStep=0;renderFirstTimeChronologicalRecap();">↺ Ver recuento otra vez</button>`
           : `<span></span>`
         }
-        ${currentUser !== 'catalina'
-          ? `<button type="button" class="btn-ghost" style="font-size:11px;padding:6px 12px;" onclick="introRecapCompleted=true;renderMain();">Entrar sin iniciar conteo 👀</button>`
-          : `<span></span>`}
+        <button type="button" class="btn-ghost" style="font-size:11px;padding:6px 12px;" onclick="introRecapCompleted=true;renderMain();">Entrar sin iniciar conteo 👀</button>
       </div>
     `;
   }
@@ -3229,7 +3134,7 @@ function renderMain() {
         }).join('')}
       </section>
 
-      <!-- Cuponera de Vales de Amor (EL TÍTULO ES EL MENSAJE SECRETO QUE SE DESBLOQUEA AL CANJEAR) -->
+      <!-- Cuponera de Vales de Amor (título visible; la descripción secreta se desbloquea al canjear) -->
       <section id="sec-print-vales" class="mimo-card reveal">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
           <div>
@@ -3242,27 +3147,23 @@ function renderMain() {
           </div>
         </div>
         <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 14px;">
-          Tienes <strong style="color:var(--gold);">⭐ ${getLovePointsState().balance.toLocaleString('es-CO')} puntos</strong> disponibles. Canjea un vale para descubrir su título secreto 🔒✨
+          Tienes <strong style="color:var(--gold);">⭐ ${getLovePointsState().balance.toLocaleString('es-CO')} puntos</strong> disponibles. Canjea un vale para descubrir su sorpresa secreta 🔒✨
         </p>
 
         ${state.vales.map((v, vIdx) => {
           const meta = getItemMeta('vales', v);
           const isCatItem = meta.created_by === 'catalina';
-          const used = Boolean(v.redeemed || v.used);
+          const used = Boolean(v.redeemed || v.used || meta.redeemed);
           const dateBadge = formatValeDateBadge(meta);
           const cost = Math.max(0, Number(meta.points_cost ?? 100));
-          const visibleHint = (meta.description || v.description || '').trim();
-          const secretTitle = (v.title || 'Sorpresa especial ❤️').trim();
+          const valeTitle = (v.title || 'Vale especial ❤️').trim();
+          const secretDesc = (meta.description || v.description || '').trim();
           const extraSecret = (meta.secret_description || '').trim();
 
           return `
             <div class="vale-ticket ${isCatItem ? 'by-catalina' : 'by-sebastian'}">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
-                ${used ? `
-                  <strong class="serif" style="font-size:19px;color:var(--gold);">🎉 ${esc(secretTitle)}</strong>
-                ` : `
-                  <strong class="serif" style="font-size:17px;color:var(--ivory);">🎟️ Vale Misterioso #${vIdx + 1} · 🔒</strong>
-                `}
+                <strong class="serif" style="font-size:18px;color:${used ? 'var(--gold)' : 'var(--ivory)'};">${used ? '🎉' : '🎟️'} ${esc(valeTitle)}</strong>
                 <div style="display:flex;gap:5px;align-items:center;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
                   <span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px;background:rgba(229,181,103,0.22);color:var(--gold);border:1px solid rgba(229,181,103,0.5);">
                     ⭐ ${cost} pts
@@ -3273,21 +3174,20 @@ function renderMain() {
 
               ${dateBadge}
 
-              ${visibleHint ? `
-                <p style="margin:0 0 10px;font-size:13.5px;color:var(--ivory);line-height:1.5;">${esc(visibleHint)}</p>
-              ` : ''}
-
               ${used ? `
-                <div style="background:rgba(229,181,103,0.18);border:1px solid rgba(229,181,103,0.52);border-radius:14px;padding:11px 13px;margin-bottom:12px;animation:unfoldLetter 0.4s ease;">
-                  <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold);font-weight:800;margin-bottom:4px;">🔓 Premio secreto desbloqueado</div>
-                  <div class="serif" style="font-size:17px;font-weight:700;color:var(--ivory);line-height:1.45;">${esc(secretTitle)}</div>
-                  ${extraSecret ? `<div style="font-size:12.5px;color:var(--ivory-soft);margin-top:4px;">${esc(extraSecret)}</div>` : ''}
+                <div style="background:rgba(229,181,103,0.18);border:1px solid rgba(229,181,103,0.52);border-radius:14px;padding:12px 14px;margin-bottom:12px;">
+                  <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:var(--gold);font-weight:800;margin-bottom:5px;">🔓 Sorpresa desbloqueada</div>
+                  <div style="font-size:15px;color:var(--ivory);line-height:1.55;white-space:pre-wrap;">${esc(secretDesc || '¡Vale desbloqueado! Cóbralo cuando quieras ❤️')}</div>
+                  ${extraSecret ? `<div style="font-size:13px;color:var(--ivory-soft);margin-top:6px;line-height:1.5;white-space:pre-wrap;">${esc(extraSecret)}</div>` : ''}
                 </div>
-                <span class="vale-stamp">CANJEADO ✨</span>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <span class="vale-stamp">CANJEADO ✨</span>
+                  <button type="button" class="btn-ghost" style="padding:6px 12px;font-size:11px;" onclick="showValeReveal('${esc(v.id)}')">Ver en grande ✨</button>
+                </div>
               ` : `
                 <div style="background:rgba(18,2,4,0.48);border:1px dashed rgba(229,181,103,0.42);border-radius:12px;padding:9px 12px;margin-bottom:12px;display:flex;align-items:center;gap:8px;">
                   <span style="font-size:16px;">🔒</span>
-                  <span style="font-size:12px;color:var(--gold);font-style:italic;">Título secreto oculto · Canjea este vale para descubrir qué ganaste</span>
+                  <span style="font-size:12px;color:var(--gold);font-style:italic;">Los detalles están ocultos · Canjea este vale para descubrirlos</span>
                 </div>
                 <button class="btn-gold" onclick="redeemVale('${esc(v.id)}')">Canjear y descubrir por ${cost} pts ✨</button>
               `}
@@ -3415,8 +3315,6 @@ window.acceptProposal = async () => {
   try {
     await DB.setCfg({ is_girlfriend: true, official_date: nowIso });
     introRecapCompleted = true;
-    unlocked = true;
-    markPinOk(); // en esta sesión ya está dentro; la próxima vez le tocará adivinar la clave
     toast('¡Felicidades! Oficialmente novios ❤️🎉 El conteo comenzó ahora');
     renderMain();
   } catch (e) {
@@ -3634,10 +3532,37 @@ window.openPointsModal = () => {
   };
 };
 
+window.showValeReveal = (id) => {
+  const v = state.vales.find(x => String(x.id) === String(id));
+  if (!v) return;
+  const meta = getItemMeta('vales', v);
+  const title = (v.title || 'Vale especial ❤️').trim();
+  const desc = (meta.description || v.description || '').trim();
+  const extra = (meta.secret_description || '').trim();
+  $('#modal').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeM()">
+      <div class="modal-box" style="text-align:center;">
+        <div style="font-size:44px;margin-bottom:6px;">🎉🎟️✨</div>
+        <div class="micro" style="margin-bottom:6px;">¡Vale desbloqueado!</div>
+        <h3 class="serif" style="font-size:24px;margin:0 0 14px;color:var(--gold);">${esc(title)}</h3>
+        <div style="background:rgba(229,181,103,0.16);border:1px solid rgba(229,181,103,0.5);border-radius:16px;padding:16px 14px;text-align:left;">
+          <div style="font-size:16px;line-height:1.6;color:var(--ivory);white-space:pre-wrap;">${esc(desc || 'Cóbralo cuando quieras ❤️')}</div>
+          ${extra ? `<div style="font-size:13.5px;color:var(--ivory-soft);margin-top:8px;line-height:1.55;white-space:pre-wrap;">${esc(extra)}</div>` : ''}
+        </div>
+        <div style="margin-top:16px;">
+          <button type="button" class="btn-ivory" onclick="closeM()">Genial ❤️</button>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
 window.redeemVale = async (id) => {
   const vale = state.vales.find(v => String(v.id) === String(id));
   if (!vale) return;
   const meta = getItemMeta('vales', vale);
+  if (vale.redeemed || vale.used || meta.redeemed) { showValeReveal(id); return; }
+
   const cost = Math.max(0, Number(meta.points_cost ?? 100));
   const { balance, ledger } = getLovePointsState();
 
@@ -3646,10 +3571,21 @@ window.redeemVale = async (id) => {
     return;
   }
 
+  const keepScroll = window.scrollY;
   try {
-    await DB.upd('vales', id, { redeemed: true });
+    // Un solo guardado en la configuración: marca el vale como canjeado Y descuenta los puntos.
+    // Así el estado "canjeado" no depende de que la tabla vales tenga la columna.
+    const curData = { ...(C?.data || {}) };
+    const allMeta = { ...(curData.meta || {}) };
+    allMeta[`vales_${vale.id}`] = {
+      ...(allMeta[`vales_${vale.id}`] || {}),
+      redeemed: true,
+      redeemed_at: new Date().toISOString(),
+      redeemed_by: currentUser || 'catalina'
+    };
+    curData.meta = allMeta;
     if (cost > 0) {
-      const nextLedger = [
+      curData.pointsLedger = [
         ...ledger,
         {
           id: uid(),
@@ -3659,15 +3595,26 @@ window.redeemVale = async (id) => {
           at: new Date().toISOString()
         }
       ];
-      const curData = (C && C.data) ? { ...C.data } : {};
-      curData.pointsLedger = nextLedger;
-      await DB.setCfg({ data: curData });
     }
-    state.vales = await DB.list('vales');
+    await DB.setCfg({ data: curData });
+
+    // Intento extra en la tabla (si falla no pasa nada, ya quedó guardado arriba)
+    try { await DB.upd('vales', vale.id, { redeemed: true }); } catch (e) { console.warn('vales.redeemed:', e); }
+
+    // Actualiza al instante en pantalla
+    vale.redeemed = true;
+    try {
+      const fresh = await DB.list('vales');
+      state.vales = fresh.map(v => String(v.id) === String(id) ? { ...v, redeemed: true } : v);
+    } catch {}
+
     if (window.confetti) window.confetti({ particleCount: 100, spread: 72, origin: { y: 0.7 } });
     playCuteChime();
-    toast(`🎉 ¡Desbloqueaste: "${vale.title}"!`);
     renderMain();
+    window.scrollTo(0, keepScroll);
+    $('#sec-print-vales')?.classList.add('visible');
+    $$('#sec-print-vales .reveal, #sec-print-vales').forEach(el => el.classList.add('visible'));
+    showValeReveal(id);
   } catch (e) {
     toast(e.message, true);
   }
@@ -4114,7 +4061,7 @@ window.openAddValeModal = () => {
         <form id="add-vale-form">
           <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;">
             <div>
-              <label class="lbl">🔒 Título secreto (se revela al canjearlo)</label>
+              <label class="lbl">🎟️ Título del vale (se ve de una vez)</label>
               <textarea id="vale-title" class="txt" data-minh="48" style="min-height:48px !important;" rows="1" placeholder="Ej: Vale por salida a cine + crispetas" required></textarea>
             </div>
             <div>
@@ -4122,10 +4069,10 @@ window.openAddValeModal = () => {
               <input id="vale-points" class="inp" type="number" min="0" step="10" value="100" required />
             </div>
           </div>
-          <label class="lbl">Pista o descripción inicial (visible antes de canjear)</label>
-          <textarea id="vale-desc" class="txt" data-minh="58" style="min-height:58px !important;" placeholder="Lo que puede leer antes de canjearlo..." required></textarea>
+          <label class="lbl">🔒 Descripción secreta (se revela al canjear)</label>
+          <textarea id="vale-desc" class="txt" data-minh="58" style="min-height:58px !important;" placeholder="Lo que descubrirá cuando lo canjee..." required></textarea>
           <label class="lbl">Detalle extra al desbloquear (opcional)</label>
-          <textarea id="vale-secret-desc" class="txt" data-minh="52" style="min-height:52px !important;" placeholder="Opcional: nota adicional que acompaña al título secreto..."></textarea>
+          <textarea id="vale-secret-desc" class="txt" data-minh="52" style="min-height:52px !important;" placeholder="Opcional: nota adicional que se revela junto con la descripción..."></textarea>
 
           <label class="lbl">Fecha o vigencia (opcional)</label>
           <select id="vale-date-mode" class="inp" onchange="updateValeModalDateUI(this.value)">
@@ -4766,13 +4713,13 @@ function renderWizard() {
     bodyHtml = `
       <h2 class="serif" style="font-size:26px;margin:0 0 12px;">6. Cuponera de vales de amor 🎟️</h2>
       <p style="font-size:12px;color:var(--ivory-soft);margin:0 0 10px;">
-        El <b>Título</b> será el mensaje secreto que se revela cuando ella canjee el vale con sus puntos (arranca con ⭐ 1.000 pts).
+        El <b>Título</b> se ve de una vez y la <b>Descripción</b> queda oculta 🔒 hasta que ella canjee el vale con sus puntos (arranca con ⭐ 1.000 pts).
       </p>
       ${(D.vales || []).map((v, i) => `
         <div class="mimo-card" style="padding:12px;margin-bottom:10px;">
           <div style="display:grid;grid-template-columns:1fr 100px;gap:8px;">
             <div>
-              <label class="lbl">🔒 Título secreto del vale #${i + 1}</label>
+              <label class="lbl">🎟️ Título del vale #${i + 1} (se ve de una vez)</label>
               <textarea class="txt" data-minh="44" style="min-height:44px !important;" rows="1" placeholder="Ej: Vale por cena romántica"
                 oninput="autoGrowTxt(this);D.vales[${i}].title=this.value;saveDraftLocal()">${esc(v.title)}</textarea>
             </div>
@@ -4782,11 +4729,11 @@ function renderWizard() {
                 oninput="D.vales[${i}].points_cost=parseInt(this.value,10)||0;saveDraftLocal()" />
             </div>
           </div>
-          <label class="lbl">Pista o mensaje visible antes de canjear</label>
+          <label class="lbl">🔒 Descripción secreta (se revela al canjear)</label>
           <textarea class="txt" data-minh="52" style="min-height:52px !important;margin-bottom:6px;"
             oninput="autoGrowTxt(this);D.vales[${i}].description=this.value;saveDraftLocal()">${esc(v.description)}</textarea>
           <label class="lbl">Detalle extra al desbloquear (opcional)</label>
-          <textarea class="txt" data-minh="48" style="min-height:48px !important;margin-bottom:0;" placeholder="Nota extra al desbloquear..."
+          <textarea class="txt" data-minh="48" style="min-height:48px !important;margin-bottom:0;" placeholder="Nota extra que se revela junto con la descripción..."
             oninput="autoGrowTxt(this);D.vales[${i}].secret_description=this.value;saveDraftLocal()">${esc(v.secret_description || '')}</textarea>
         </div>
       `).join('')}
@@ -4946,7 +4893,6 @@ window.publishApp = async () => {
     state.cartas = await DB.list('cartas');
 
     unlocked = true;
-    markPinOk();
     if (window.confetti) window.confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
     toast('¡Página publicada y guardada en Supabase! ❤️✨');
     renderProfileSelector();
@@ -4978,7 +4924,7 @@ async function init() {
   subscribeRealtime();
 
   if (C?.is_configured) {
-    renderProfileSelector(); // primero: ¿quién eres?
+    renderLockScreen();
   } else {
     renderWizard();
   }
